@@ -250,7 +250,12 @@ export async function PATCH(
       }
     }
     if (closerId !== undefined) transferData.closerId = closerId;
-    if (updateData.scheduledAt !== undefined) transferData.scheduledAt = new Date(updateData.scheduledAt as string);
+    if (updateData.scheduledAt !== undefined) {
+      transferData.scheduledAt = updateData.scheduledAt ? new Date(updateData.scheduledAt as string) : null;
+    }
+    if ((transferData.stage === "PROPOSAL_ACCEPTED" || transferData.scheduledAt) && !visit.leadGeneratedAt) {
+      transferData.leadGeneratedAt = new Date();
+    }
 
     await prisma.visit.update({
       where: { id: visitId },
@@ -378,8 +383,18 @@ export async function PATCH(
       }
     }
 
-    if (updateData.stage === "CLOSED" || updateData.stage === "PROJECT") {
-      if (!updateData.completedAt && !visit.completedAt) {
+    if ((updateData.stage === "PROPOSAL_ACCEPTED" || updateData.scheduledAt) && !visit.leadGeneratedAt) {
+      updateData.leadGeneratedAt = new Date();
+    }
+
+    if (updateData.stage === "CLOSED" && !updateData.completedAt) {
+      const pd = await prisma.projectDetails.findUnique({
+        where: { visitId },
+        select: { closingDate: true },
+      });
+      if (pd?.closingDate) {
+        updateData.completedAt = pd.closingDate;
+      } else if (visit.stage !== "CLOSED" || !visit.completedAt) {
         updateData.completedAt = new Date();
       }
     }

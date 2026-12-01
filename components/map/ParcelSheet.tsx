@@ -131,6 +131,7 @@ export function ParcelSheet({
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               parcelTags: JSON.stringify(newTags),
+              visitedStatus: newTags[0]?.name || "DOOR_KNOCK",
               address: parcel.address,
               geometry: parcel.geometry,
               externalId: parcel.externalId,

@@ -148,6 +148,10 @@ export async function PATCH(
   if (isTagOrNotesUpdate && (isAdmin || isOwner || isSetterOrCloser)) {
     if (parcelTags !== undefined) updateData.parcelTags = parcelTags;
     if (parcelNotes !== undefined) updateData.parcelNotes = parcelNotes;
+    if (visitedStatus) {
+      updateData.lastActivityAt = new Date();
+      updateData.lastUpdatedAt = new Date();
+    }
   } else if (isTagOrNotesUpdate) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
@@ -179,15 +183,36 @@ export async function PATCH(
     });
 
     if (visitedStatus && (isAdmin || isOwner || isSetterOrCloser)) {
-      await prisma.parcelVisitHistory.create({
-        data: {
+      const uid = parseInt(session.user.id);
+      const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000);
+      const recentHistory = await prisma.parcelVisitHistory.findFirst({
+        where: {
           parcelId: created.id,
-          setterId: parseInt(session.user.id),
-          visitedAt: new Date(),
-          status: visitedStatus,
-          notes: parcelNotes || null,
+          setterId: uid,
+          visitedAt: { gte: fiveMinutesAgo },
         },
+        orderBy: { visitedAt: "desc" },
       });
+
+      if (recentHistory) {
+        await prisma.parcelVisitHistory.update({
+          where: { id: recentHistory.id },
+          data: {
+            status: visitedStatus,
+            ...(parcelNotes ? { notes: parcelNotes } : {}),
+          },
+        });
+      } else {
+        await prisma.parcelVisitHistory.create({
+          data: {
+            parcelId: created.id,
+            setterId: uid,
+            visitedAt: new Date(),
+            status: visitedStatus,
+            notes: parcelNotes || null,
+          },
+        });
+      }
     }
 
     return NextResponse.json(created);

@@ -45,12 +45,11 @@ export default function RankingPage() {
   const [defaultTabSet, setDefaultTabSet] = useState(false);
   const [period, setPeriod] = useState<"day" | "week" | "month" | "quarter" | "custom">("quarter");
   const [startDate, setStartDate] = useState(() => {
-    const d = new Date();
-    d.setDate(1);
-    return d.toISOString().split("T")[0];
+    const todayNY = new Date().toLocaleDateString("en-CA", { timeZone: "America/New_York" });
+    return `${todayNY.slice(0, 7)}-01`;
   });
   const [endDate, setEndDate] = useState(() => {
-    return new Date().toISOString().split("T")[0];
+    return new Date().toLocaleDateString("en-CA", { timeZone: "America/New_York" });
   });
 
   const role = session?.user?.role;

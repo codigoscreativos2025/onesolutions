@@ -1,28 +1,71 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { auth } from "@/auth";
+import {
+  ALL_TIME_RANGE,
+  RANKING_VISIT_SELECT,
+  computeUserRankingMetrics,
+} from "@/lib/ranking-metrics";
 
 async function checkAndAwardBadges() {
   const badges = await prisma.badge.findMany();
 
-  const doorsBadges = badges.filter(b => b.doorsThreshold !== null).sort((a, b) => b.doorsThreshold! - a.doorsThreshold!);
-  const prospectsBadges = badges.filter(b => b.prospectsThreshold !== null).sort((a, b) => b.prospectsThreshold! - a.prospectsThreshold!);
-  const projectsBadges = badges.filter(b => b.projectsThreshold !== null).sort((a, b) => b.projectsThreshold! - a.projectsThreshold!);
+  const doorsBadges = badges
+    .filter((b) => b.doorsThreshold !== null)
+    .sort((a, b) => b.doorsThreshold! - a.doorsThreshold!);
+  const prospectsBadges = badges
+    .filter((b) => b.prospectsThreshold !== null)
+    .sort((a, b) => b.prospectsThreshold! - a.prospectsThreshold!);
+  const projectsBadges = badges
+    .filter((b) => b.projectsThreshold !== null)
+    .sort((a, b) => b.projectsThreshold! - a.projectsThreshold!);
 
-  const setters = await prisma.user.findMany({
-    where: { role: { in: ["SETTER", "SETTER_JR", "TRAINEE", "CLOSER"] } },
-    select: { id: true, role: true, userBadges: true },
+  const users = await prisma.user.findMany({
+    where: {
+      role: { in: ["SETTER", "SETTER_JR", "TRAINEE", "CLOSER"] },
+      isActive: true,
+    },
+    select: {
+      id: true,
+      role: true,
+      userBadges: true,
+      parcelHistory: {
+        select: {
+          id: true,
+          parcelId: true,
+          visitedAt: true,
+          createdAt: true,
+          status: true,
+        },
+      },
+      visitsAsSetter: {
+        where: { stage: { not: "CANCELLED" } },
+        select: RANKING_VISIT_SELECT,
+      },
+      visitsAsCloser: {
+        where: { stage: "CLOSED" },
+        select: RANKING_VISIT_SELECT,
+      },
+      commissions: {
+        where: { visit: { stage: "CLOSED" } },
+        select: {
+          visitId: true,
+          visit: { select: RANKING_VISIT_SELECT },
+        },
+      },
+    },
   });
 
-  const closers = await prisma.user.findMany({
-    where: { role: { in: ["CLOSER", "TRAINEE"] } },
-    include: { userBadges: true },
-  });
-
-  async function updateCategoryBadges(userId: number, currentBadges: any[], categoryBadges: any[], highestBadge: any | undefined, showNotification: boolean) {
+  async function updateCategoryBadges(
+    userId: number,
+    currentBadges: { badgeId: number }[],
+    categoryBadges: { id: number }[],
+    highestBadge: { id: number; icon: string | null; name: string } | undefined,
+    showNotification: boolean
+  ) {
     if (!highestBadge) return;
 
-    const hasHighest = currentBadges.some((ub: any) => ub.badgeId === highestBadge.id);
+    const hasHighest = currentBadges.some((ub) => ub.badgeId === highestBadge.id);
 
     if (!hasHighest) {
       await prisma.userBadge.upsert({
@@ -46,8 +89,8 @@ async function checkAndAwardBadges() {
     }
 
     const lowerBadgeIds = categoryBadges
-      .filter(b => b.id !== highestBadge.id)
-      .map(b => b.id);
+      .filter((b) => b.id !== highestBadge.id)
+      .map((b) => b.id);
 
     if (lowerBadgeIds.length > 0) {
       await prisma.userBadge.deleteMany({
@@ -59,33 +102,49 @@ async function checkAndAwardBadges() {
     }
   }
 
-  for (const setter of setters) {
-    const doorsKnocked = await prisma.visit.count({
-      where: { setterId: setter.id },
-    });
+  for (const user of users) {
+    const metrics = computeUserRankingMetrics(user, ALL_TIME_RANGE);
 
-    const prospectsGenerated = await prisma.visit.count({
-      where: { setterId: setter.id, stage: "PROPOSAL_ACCEPTED" },
-    });
+    const highestDoorsBadge = doorsBadges.find(
+      (b) => metrics.doors >= b.doorsThreshold!
+    );
+    const highestProspectsBadge = prospectsBadges.find(
+      (b) => metrics.leadsCreated >= b.prospectsThreshold!
+    );
 
-    const highestDoorsBadge = doorsBadges.find(b => doorsKnocked >= b.doorsThreshold!);
-    const highestProspectsBadge = prospectsBadges.find(b => prospectsGenerated >= b.prospectsThreshold!);
+    const showNotif = user.role !== "SETTER";
 
-    // Solo notificar si no es solo SETTER (manteniendo la logica original)
-    const showNotif = setter.role !== "SETTER";
+    await updateCategoryBadges(
+      user.id,
+      user.userBadges,
+      doorsBadges,
+      highestDoorsBadge,
+      showNotif
+    );
+    await updateCategoryBadges(
+      user.id,
+      user.userBadges,
+      prospectsBadges,
+      highestProspectsBadge,
+      showNotif
+    );
 
-    await updateCategoryBadges(setter.id, setter.userBadges, doorsBadges, highestDoorsBadge, showNotif);
-    await updateCategoryBadges(setter.id, setter.userBadges, prospectsBadges, highestProspectsBadge, showNotif);
-  }
-
-  for (const closer of closers) {
-    const projectsClosed = await prisma.visit.count({
-      where: { closerId: closer.id, stage: "CLOSED" },
-    });
-
-    const highestProjectsBadge = projectsBadges.find(b => projectsClosed >= b.projectsThreshold!);
-
-    await updateCategoryBadges(closer.id, closer.userBadges, projectsBadges, highestProjectsBadge, true);
+    if (
+      user.role === "CLOSER" ||
+      user.role === "TRAINEE" ||
+      user.role === "SETTER"
+    ) {
+      const highestProjectsBadge = projectsBadges.find(
+        (b) => metrics.projectsClosed >= b.projectsThreshold!
+      );
+      await updateCategoryBadges(
+        user.id,
+        user.userBadges,
+        projectsBadges,
+        highestProjectsBadge,
+        true
+      );
+    }
   }
 }
 
@@ -102,7 +161,7 @@ export async function GET() {
     console.error(error);
     return NextResponse.json(
       { error: "Error checking badges" },
-      { status: 500 },
+      { status: 500 }
     );
   }
 }
@@ -120,7 +179,7 @@ export async function POST() {
     console.error(error);
     return NextResponse.json(
       { error: "Error checking badges" },
-      { status: 500 },
+      { status: 500 }
     );
   }
 }

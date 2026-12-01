@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { auth } from '@/auth';
 import { encrypt, decrypt } from '@/lib/encryption';
+import { ALL_TIME_RANGE, RANKING_VISIT_SELECT, computeUserRankingMetrics } from '@/lib/ranking-metrics';
 export const dynamic = 'force-dynamic';
 
 export async function GET(
@@ -75,42 +76,59 @@ export async function GET(
       return NextResponse.json({ error: 'User not found' }, { status: 404 });
     }
 
-    const stats = await prisma.visit.aggregate({
-      where: {
-        OR: [
-          { setterId: userId },
-          { closerId: userId },
-        ],
-      },
-      _count: {
-        id: true,
-      },
-    });
+    const [stats, userMetricData] = await Promise.all([
+      prisma.visit.aggregate({
+        where: {
+          OR: [
+            { setterId: userId },
+            { closerId: userId },
+          ],
+        },
+        _count: {
+          id: true,
+        },
+      }),
+      prisma.user.findUnique({
+        where: { id: userId },
+        select: {
+          id: true,
+          role: true,
+          parcelHistory: {
+            select: {
+              id: true,
+              parcelId: true,
+              visitedAt: true,
+              createdAt: true,
+              status: true,
+            },
+          },
+          visitsAsSetter: {
+            where: { stage: { not: 'CANCELLED' } },
+            select: RANKING_VISIT_SELECT,
+          },
+          visitsAsCloser: {
+            where: { stage: 'CLOSED' },
+            select: RANKING_VISIT_SELECT,
+          },
+          commissions: {
+            where: { visit: { stage: 'CLOSED' } },
+            select: {
+              visitId: true,
+              visit: { select: RANKING_VISIT_SELECT },
+            },
+          },
+        },
+      }),
+    ]);
 
-    const doorsKnocked = await prisma.parcelVisitHistory.count({
-      where: { setterId: userId },
-    });
+    const computedMetrics = userMetricData
+      ? computeUserRankingMetrics(userMetricData, ALL_TIME_RANGE)
+      : { doors: 0, leadsCreated: 0, appointmentsScheduled: 0, projectsClosed: 0 };
 
-    const leadsGenerated = await prisma.visit.count({
-      where: {
-        setterId: userId,
-        stage: { not: 'CANCELLED' },
-      },
-    });
-
-    const appointmentsScheduled = await prisma.visit.count({
-      where: {
-        setterId: userId,
-        closerId: { not: null },
-      },
-    });
-
-    const projectsClosed = await prisma.visit.count({
-      where: {
-        closerId: userId,
-        stage: { in: ['PROJECT', 'CLOSED'] },
-      },
-    });
+    const doorsKnocked = computedMetrics.doors;
+    const leadsGenerated = computedMetrics.leadsCreated;
+    const appointmentsScheduled = computedMetrics.appointmentsScheduled;
+    const projectsClosed = computedMetrics.projectsClosed;
 
     const visitsByMonth = await prisma.$queryRaw<Array<{ month: string; count: bigint }>>`
       SELECT 

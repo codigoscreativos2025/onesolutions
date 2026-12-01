@@ -38,7 +38,13 @@ export async function PATCH(
 
     const existingVisit = await prisma.visit.findUnique({
       where: { id: parseInt(id) },
-      include: { slot: true, chatRooms: true, parcel: { select: { visitHistory: { include: { setter: { select: { name: true } } } } } } },
+      include: {
+        slot: true,
+        chatRooms: true,
+        setter: { select: { id: true, role: true } },
+        projectDetails: { select: { closingDate: true } },
+        parcel: { select: { visitHistory: { include: { setter: { select: { name: true } } } } } },
+      },
     });
 
     if (!existingVisit) {
@@ -56,13 +62,22 @@ export async function PATCH(
       newStage = "PROJECT";
     }
 
+    const resolvedCompletedAt =
+      newStage === "CLOSED"
+        ? (existingVisit.projectDetails?.closingDate ||
+            (existingVisit.stage === "CLOSED" && existingVisit.completedAt
+              ? existingVisit.completedAt
+              : new Date()))
+        : undefined;
+
     const visit = await prisma.visit.update({
       where: { id: parseInt(id) },
       data: {
         stage: newStage,
         outcome: newStage === "CLOSED" ? "CLOSED" : undefined,
         notes,
-        completedAt: new Date(),
+        ...(resolvedCompletedAt ? { completedAt: resolvedCompletedAt } : {}),
+        ...(!existingVisit.leadGeneratedAt ? { leadGeneratedAt: new Date() } : {}),
       },
       include: {
         setter: { select: { id: true, email: true, name: true, role: true } },
@@ -267,8 +282,12 @@ export async function PATCH(
         0
       );
       const closerPct = Math.max(0, 100 - traineeTotal);
-      // Atribuir la comisión al closer real de la visita, NO al admin/usuario que aprueba el cierre
-      const closerUserId = existingVisit.closerId ?? userId;
+      // Atribuir la comisión al closer real de la visita (o trainee si aplica), NO al admin que aprueba el cierre
+      const closerUserId =
+        existingVisit.closerId ??
+        (existingVisit.setter?.role === "SETTER" || existingVisit.setter?.role === "TRAINEE"
+          ? existingVisit.setterId
+          : userId);
       if (closerPct > 0) {
         await prisma.closerCommission.create({
           data: {

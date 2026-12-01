@@ -1,100 +1,114 @@
-import { NextResponse } from 'next/server';
-import { prisma } from '@/lib/prisma';
-import { auth } from '@/auth';
-export const dynamic = 'force-dynamic';
+import { NextResponse } from "next/server";
+import { prisma } from "@/lib/prisma";
+import { auth } from "@/auth";
+import {
+  ALL_TIME_RANGE,
+  RANKING_VISIT_SELECT,
+  computeUserRankingMetrics,
+  isExcludedRankingUser,
+} from "@/lib/ranking-metrics";
+
+export const dynamic = "force-dynamic";
 
 export async function GET() {
   const session = await auth();
   if (!session?.user) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
   const currentUserId = parseInt(session.user.id);
 
   try {
-    // Obtener estadísticas del usuario actual
-    const myDoorsKnocked = await prisma.visit.count({
-      where: { setterId: currentUserId },
-    });
-
-    const myLeadsGenerated = await prisma.visit.count({
+    const users = await prisma.user.findMany({
       where: {
-        setterId: currentUserId,
-        stage: { in: ['PROPOSAL_ACCEPTED', 'CLOSED'] },
+        role: { in: ["SETTER", "SETTER_JR", "TRAINEE", "CLOSER"] },
+        isActive: true,
+      },
+      select: {
+        id: true,
+        name: true,
+        role: true,
+        parcelHistory: {
+          select: {
+            id: true,
+            parcelId: true,
+            visitedAt: true,
+            createdAt: true,
+            status: true,
+          },
+        },
+        visitsAsSetter: {
+          where: { stage: { not: "CANCELLED" } },
+          select: RANKING_VISIT_SELECT,
+        },
+        visitsAsCloser: {
+          where: { stage: "CLOSED" },
+          select: RANKING_VISIT_SELECT,
+        },
+        commissions: {
+          where: { visit: { stage: "CLOSED" } },
+          select: {
+            visitId: true,
+            visit: { select: RANKING_VISIT_SELECT },
+          },
+        },
       },
     });
 
-    const myProjectsClosed = await prisma.visit.count({
-      where: {
-        closerId: currentUserId,
-        stage: 'CLOSED',
-      },
-    });
+    const computed = users
+      .filter((u) => u.id === currentUserId || !isExcludedRankingUser(u.name))
+      .map((u) => ({
+        id: u.id,
+        name: u.name,
+        role: u.role,
+        metrics: computeUserRankingMetrics(u, ALL_TIME_RANGE),
+      }));
 
-    // Obtener rankings de puertas tocadas (setters)
-    const setters = await prisma.user.findMany({
-      where: { role: 'SETTER' },
-      select: { id: true, name: true },
-    });
+    const me = computed.find((u) => u.id === currentUserId);
+    const myStats = {
+      doorsKnocked: me?.metrics.doors ?? 0,
+      leadsGenerated: me?.metrics.leadsCreated ?? 0,
+      projectsClosed: me?.metrics.projectsClosed ?? 0,
+    };
 
-    const doorsRanking = await Promise.all(
-      setters.map(async (setter) => {
-        const doorsKnocked = await prisma.visit.count({
-          where: { setterId: setter.id },
-        });
-        const leadsGenerated = await prisma.visit.count({
-          where: {
-            setterId: setter.id,
-            stage: { in: ['PROPOSAL_ACCEPTED', 'CLOSED'] },
-          },
-        });
-        return {
-          id: setter.id,
-          name: setter.name,
-          doorsKnocked,
-          leadsGenerated,
-          projectsClosed: 0,
-        };
-      })
+    const setterLike = computed
+      .filter(
+        (u) =>
+          !isExcludedRankingUser(u.name) &&
+          (u.role === "SETTER" || u.role === "SETTER_JR" || u.role === "TRAINEE")
+      )
+      .map((u) => ({
+        id: u.id,
+        name: u.name,
+        doorsKnocked: u.metrics.doors,
+        leadsGenerated: u.metrics.leadsCreated,
+        projectsClosed: u.metrics.projectsClosed,
+      }));
+
+    const doorsRanking = [...setterLike].sort(
+      (a, b) => b.doorsKnocked - a.doorsKnocked
+    );
+    const leadsRanking = [...setterLike].sort(
+      (a, b) => b.leadsGenerated - a.leadsGenerated
     );
 
-    doorsRanking.sort((a, b) => b.doorsKnocked - a.doorsKnocked);
-
-    // Obtener rankings de leads generados (setters)
-    const leadsRanking = [...doorsRanking].sort((a, b) => b.leadsGenerated - a.leadsGenerated);
-
-    // Obtener rankings de proyectos cerrados (closers)
-    const closers = await prisma.user.findMany({
-      where: { role: 'CLOSER' },
-      select: { id: true, name: true },
-    });
-
-    const projectsRanking = await Promise.all(
-      closers.map(async (closer) => {
-        const projectsClosed = await prisma.visit.count({
-          where: {
-            closerId: closer.id,
-            stage: 'CLOSED',
-          },
-        });
-        return {
-          id: closer.id,
-          name: closer.name,
-          doorsKnocked: 0,
-          leadsGenerated: 0,
-          projectsClosed,
-        };
-      })
-    );
-
-    projectsRanking.sort((a, b) => b.projectsClosed - a.projectsClosed);
+    const projectsRanking = computed
+      .filter(
+        (u) =>
+          !isExcludedRankingUser(u.name) &&
+          (u.role === "CLOSER" || u.role === "SETTER" || u.role === "TRAINEE")
+      )
+      .map((u) => ({
+        id: u.id,
+        name: u.name,
+        doorsKnocked: u.metrics.doors,
+        leadsGenerated: u.metrics.leadsCreated,
+        projectsClosed: u.metrics.projectsClosed,
+      }))
+      .sort((a, b) => b.projectsClosed - a.projectsClosed);
 
     return NextResponse.json({
-      myStats: {
-        doorsKnocked: myDoorsKnocked,
-        leadsGenerated: myLeadsGenerated,
-        projectsClosed: myProjectsClosed,
-      },
+      myStats,
       rankings: {
         doorsKnocked: doorsRanking,
         leadsGenerated: leadsRanking,
@@ -102,7 +116,7 @@ export async function GET() {
       },
     });
   } catch (error) {
-    console.error('Error fetching comparison data:', error);
-    return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
+    console.error("Error fetching comparison data:", error);
+    return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }
 }
