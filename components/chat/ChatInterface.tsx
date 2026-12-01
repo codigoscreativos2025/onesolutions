@@ -226,12 +226,12 @@ export function ChatInterface({
   }, []);
 
   useEffect(() => {
-    if (initialRoomId && rooms.length > 0) {
+    if (initialRoomId) {
+      setSelectedRoomId(initialRoomId);
+      setMobileColumn("conversation");
       const room = rooms.find((r) => r.id === initialRoomId);
       if (room) {
-        setSelectedRoomId(room.id);
         setSelectedRoom(room);
-        setMobileColumn("conversation");
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -710,6 +710,9 @@ export function ChatInterface({
     setSelectedRoomId(room.id);
     setSelectedRoom(room);
     setSelectedVisitId(null);
+    if (!rooms.some((r) => r.id === room.id)) {
+      fetchRooms();
+    }
   };
 
   const handleSelectVisit = (visitId: number) => {
@@ -863,7 +866,7 @@ export function ChatInterface({
         </div>
       </div>
 
-      {rooms.length === 0 ? (
+      {!hideRoomList && rooms.length === 0 ? (
         <div className="flex flex-col items-center justify-center h-64 text-on-surface-variant">
           <MessageSquare className="w-12 h-12 mb-3 opacity-50" />
           <p>{t.chat.noChats}</p>
@@ -1569,6 +1572,10 @@ export function ChatInterface({
                   </Button>
                 </form>
               </>
+            ) : selectedRoomId ? (
+              <div className="flex-1 flex items-center justify-center text-on-surface-variant">
+                <Loader2 className="w-6 h-6 animate-spin text-primary" />
+              </div>
             ) : (
               <div className="flex-1 flex items-center justify-center text-on-surface-variant">
                 <p>{t.chat.selectChat}</p>

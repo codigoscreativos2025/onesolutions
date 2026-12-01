@@ -416,6 +416,8 @@ export default function LeadDetailPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [startingProject, setStartingProject] = useState(false);
+  const [creatingChat, setCreatingChat] = useState(false);
+  const creatingChatRef = useRef(false);
   const searchParams = useSearchParams();
   const [activeTab, setActiveTab] = useState(
     searchParams.get("tab") || "datos",
@@ -748,6 +750,18 @@ export default function LeadDetailPage() {
   useEffect(() => {
     if (visit && activeTab === "historial") fetchHistory();
   }, [activeTab, visitId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (
+      activeTab === "chat" &&
+      visit &&
+      !visit.chatRoom?.id &&
+      role !== "PARTNER"
+    ) {
+      createChatIfNeeded();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab, visit?.id, visit?.chatRoom?.id, role]);
 
   useEffect(() => {
     if (visit?.parcel?.id) {
@@ -1576,7 +1590,10 @@ export default function LeadDetailPage() {
   const createChatIfNeeded = async () => {
     if (!visit) return;
     if (visit.chatRoom?.id) return;
-    if (visit.stage !== "PROJECT" && visit.stage !== "CLOSED") return;
+    if (role === "PARTNER") return;
+    if (creatingChatRef.current) return;
+    creatingChatRef.current = true;
+    setCreatingChat(true);
     try {
       const res = await fetch(`/api/visits/${visitId}/create-chat`, {
         method: "POST",
@@ -1586,22 +1603,19 @@ export default function LeadDetailPage() {
         setVisit((prev) =>
           prev ? { ...prev, chatRoom: { id: chatRoom.id } } : prev,
         );
-        toast.success(t.pipeline?.leadDetails?.toasts?.chatCreated || "Chat creado");
       }
     } catch {
       /* skip */
+    } finally {
+      creatingChatRef.current = false;
+      setCreatingChat(false);
     }
   };
 
   const handleTabChange = (tab: string) => {
     setActiveTab(tab);
     router.replace(`?tab=${tab}`, { scroll: false });
-    if (
-      tab === "chat" &&
-      visit &&
-      !visit.chatRoom?.id &&
-      (visit.stage === "PROJECT" || visit.stage === "CLOSED")
-    ) {
+    if (tab === "chat" && visit && !visit.chatRoom?.id && role !== "PARTNER") {
       createChatIfNeeded();
     }
   };
@@ -1771,7 +1785,7 @@ export default function LeadDetailPage() {
           .map((tab) => (
             <button
               key={tab.key}
-              onClick={() => setActiveTab(tab.key)}
+              onClick={() => handleTabChange(tab.key)}
               className={`flex items-center gap-1.5 px-4 py-3 text-sm font-semibold border-b-2 transition-all whitespace-nowrap ${
                 activeTab === tab.key
                   ? "border-primary text-primary bg-primary/5"
@@ -2062,10 +2076,19 @@ export default function LeadDetailPage() {
 
         {activeTab === "chat" && (
           <TabContent key="chat">
-            <ChatInterface
-              initialRoomId={visit.chatRoom?.id ?? null}
-              hideRoomList
-            />
+            {creatingChat && !visit.chatRoom?.id ? (
+              <div className="flex flex-col items-center justify-center py-12 glass-panel rounded-xl gap-3">
+                <Loader2 className="w-8 h-8 animate-spin text-primary" />
+                <p className="text-sm text-on-surface-variant">
+                  {t.common?.loading || "Cargando..."}
+                </p>
+              </div>
+            ) : (
+              <ChatInterface
+                initialRoomId={visit.chatRoom?.id ?? null}
+                hideRoomList
+              />
+            )}
           </TabContent>
         )}
 

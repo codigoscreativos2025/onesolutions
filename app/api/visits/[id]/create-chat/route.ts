@@ -14,8 +14,8 @@ export async function POST(
   const userId = parseInt(session.user.id);
   const role = session.user.role;
 
-  // Closers, Setters (SETTER_JR), Trainees (SETTER) y admins pueden crear chats
-  if (role !== 'CLOSER' && role !== 'SETTER' && role !== 'SETTER_JR' && role !== 'ADMIN') {
+  // Closers, Setters (SETTER_JR), Trainees (SETTER / TRAINEE) y admins pueden crear chats
+  if (role !== 'CLOSER' && role !== 'SETTER' && role !== 'SETTER_JR' && role !== 'TRAINEE' && role !== 'ADMIN') {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
@@ -38,11 +38,8 @@ export async function POST(
       return NextResponse.json({ error: 'Visit not found' }, { status: 404 });
     }
 
-    // Verificar que el closer o setter tiene permisos sobre esta visita (admins siempre tienen acceso)
-    if (role === 'CLOSER' && visit.closerId !== userId) {
-      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
-    }
-    if ((role === 'SETTER' || role === 'SETTER_JR') && visit.setterId !== userId) {
+    // Verificar que el usuario tiene permisos sobre esta visita (admins siempre tienen acceso)
+    if (role !== 'ADMIN' && visit.closerId !== userId && visit.setterId !== userId) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 
