@@ -97,7 +97,7 @@ export async function POST(request: Request) {
       "remodelacionCostPrice", "remodelacionSalePrice", "remodelacionCommission",
       "solarPaymentMethod", "roofPaymentMethod", "waterPaymentMethod",
       "fencePaymentMethod", "gutterPaymentMethod", "remodelacionPaymentMethod",
-      "otroPaymentMethod", "otroDescripcion",
+      "otroPaymentMethod", "otroDescripcion", "customDocs",
     ];
     const filteredDetails: Record<string, unknown> = {};
     for (const key of validFields) {

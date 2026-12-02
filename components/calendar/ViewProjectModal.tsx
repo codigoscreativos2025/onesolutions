@@ -8,15 +8,19 @@ import { ContractModal } from '@/components/quote/ContractModal';
 import { toast } from 'sonner';
 import { useLocale } from "@/lib/locale-context";
 
-function extractFirstUrl(raw: string | undefined): string {
-  if (!raw) return "";
+function extractUrls(raw: string | undefined): string[] {
+  if (!raw) return [];
+  const trimmed = raw.trim();
+  if (!trimmed) return [];
   try {
-    const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed) && parsed.length > 0) return String(parsed[0]);
-    return raw;
+    const parsed = JSON.parse(trimmed);
+    if (Array.isArray(parsed)) {
+      return parsed.map((u) => String(u).trim()).filter(Boolean);
+    }
   } catch {
-    return raw;
+    // Not JSON
   }
+  return [trimmed];
 }
 
 interface HistoryEntry {
@@ -601,11 +605,11 @@ export function ViewProjectModal({ isOpen, onClose, visitId }: ViewProjectModalP
                             <div key={key}>
                               <label className="text-sm font-medium text-gray-600 dark:text-gray-400">{meta.label}</label>
                               <div className="mt-1 flex items-center gap-2 flex-wrap">
-                                {rawValue && (
-                                  <a href={extractFirstUrl(rawValue)} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline text-sm flex items-center gap-1">
-                                    <FileText className="w-3 h-3" /> Ver
+                                {extractUrls(rawValue).map((u, idx, arr) => (
+                                  <a key={idx} href={u} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline text-sm flex items-center gap-1">
+                                    <FileText className="w-3 h-3" /> {arr.length > 1 ? `Ver ${idx + 1}` : "Ver"}
                                   </a>
-                                )}
+                                ))}
                                 <input
                                   type="file"
                                   accept={isPhotos ? "image/*" : "image/*,.pdf,application/pdf"}
@@ -661,7 +665,10 @@ export function ViewProjectModal({ isOpen, onClose, visitId }: ViewProjectModalP
                       Object.entries(visit.projectDetails).map(([key, value]) => {
                         if (key === 'id' || key === 'visitId' || key === 'createdAt' || key === 'updatedAt') return null;
                         const strVal = value ? String(value) : "";
-                        const looksLikeUrl = strVal.startsWith("/uploads/") || strVal.startsWith("http");
+                        const parsedUrls = extractUrls(strVal);
+                        const looksLikeUrl = parsedUrls.length > 0 && parsedUrls.every(
+                          (u) => u.startsWith("/uploads/") || u.startsWith("/api/files/") || u.startsWith("http")
+                        );
                         if (looksLikeUrl) {
                           const isPhotos =
                             key === "propertyPhotosJson" ||
@@ -670,9 +677,11 @@ export function ViewProjectModal({ isOpen, onClose, visitId }: ViewProjectModalP
                             <div key={key}>
                               <label className="text-sm font-medium text-gray-600 dark:text-gray-400">{key.replace(/([A-Z])/g, ' $1').replace(/^./, s => s.toUpperCase())}</label>
                               <div className="mt-1 flex items-center gap-2 flex-wrap">
-                                <a href={strVal.split(/[,\[\]]/).filter(Boolean)[0]?.replace(/[\"]/g, "") || strVal} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline text-sm flex items-center gap-1">
-                                  <FileText className="w-3 h-3" /> Ver
-                                </a>
+                                {parsedUrls.map((u, idx, arr) => (
+                                  <a key={idx} href={u} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline text-sm flex items-center gap-1">
+                                    <FileText className="w-3 h-3" /> {arr.length > 1 ? `Ver ${idx + 1}` : "Ver"}
+                                  </a>
+                                ))}
                                 <input
                                   type="file"
                                   accept={isPhotos ? "image/*" : "image/*,.pdf,application/pdf"}

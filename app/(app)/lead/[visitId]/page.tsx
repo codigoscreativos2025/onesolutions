@@ -1774,12 +1774,6 @@ export default function LeadDetailPage() {
               tab.key !== "historial"
             )
               return false;
-            if (tab.key === "archivos") {
-              const fileFields = fieldMetas.filter((f) =>
-                isFileFieldKey(f.fieldName),
-              );
-              if (fileFields.length === 0) return false;
-            }
             return true;
           })
           .map((tab) => (
@@ -3730,9 +3724,56 @@ function DatosClosedPanel({
     });
   };
 
+  let closedId1 = "";
+  let closedId2 = "";
+  if (pd.idDocumentUrl) {
+    try {
+      const parsed = JSON.parse(String(pd.idDocumentUrl));
+      if (Array.isArray(parsed)) {
+        closedId1 = parsed[0] || "";
+        closedId2 = parsed[1] || "";
+      } else {
+        closedId1 = String(pd.idDocumentUrl);
+      }
+    } catch {
+      closedId1 = String(pd.idDocumentUrl);
+    }
+  }
+  const closedElectricBill = pd.electricBillUrl
+    ? String(pd.electricBillUrl)
+    : visit.bill?.imageUrl || "";
+
   return (
     <div className="space-y-6">
       <ClientInfoPanel isReadOnly visit={visit} role={role} />
+
+      <Panel title={t.pipeline?.leadDetails?.panels?.documents || "Documentos"} icon={FileText}>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          <IdUploadField
+            label={t.pipeline?.leadDetails?.labels?.clientId || "ID del Cliente"}
+            files={[
+              {
+                url: visit.bill?.additionalFileUrl || closedId1,
+                name: visit.bill?.additionalFileName,
+              },
+              {
+                url: visit.bill?.additionalFile2Url || closedId2,
+                name: visit.bill?.additionalFile2Name,
+              },
+            ]}
+            onUpload={() => {}}
+            onClear={() => {}}
+            readOnly={true}
+          />
+          <UploadField
+            label={t.pipeline?.leadDetails?.labels?.powerBill || "Recibo de Luz"}
+            preview={closedElectricBill}
+            onChange={() => {}}
+            onClear={() => {}}
+            readOnly={true}
+          />
+        </div>
+      </Panel>
       <Panel title={t.pipeline?.leadDetails?.panels?.postClosureState || "Estado Post-Cierre"} icon={BadgeCheck}>
         <div className="flex flex-wrap gap-2">
           {POST_CLOSURE_TAGS.map((tag) => (
@@ -4650,7 +4691,12 @@ function ArchivosPanel({
                   <X className="w-3 h-3" />
                 </button>
               )}
-              <div className="aspect-square bg-surface-container-low flex items-center justify-center overflow-hidden">
+              <a
+                href={file.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="aspect-square bg-surface-container-low flex flex-col items-center justify-center overflow-hidden hover:opacity-90 transition-opacity"
+              >
                 {isImage ? (
                   <img
                     src={file.url}
@@ -4658,9 +4704,14 @@ function ArchivosPanel({
                     className="w-full h-full object-cover"
                   />
                 ) : (
-                  <FileText className="w-12 h-12 text-on-surface-variant opacity-40" />
+                  <div className="flex flex-col items-center justify-center gap-1 p-2 text-center">
+                    <FileText className="w-12 h-12 text-on-surface-variant opacity-50" />
+                    <span className="text-[10px] text-on-surface-variant font-medium uppercase">
+                      {/\.pdf($|\?)/i.test(file.url) ? "PDF" : "Archivo"}
+                    </span>
+                  </div>
                 )}
-              </div>
+              </a>
               <div className="p-3">
                 <p className="text-xs font-medium text-on-surface truncate">
                   {file.name}
@@ -4836,6 +4887,7 @@ function UploadField({
 }) {
   const { t } = useLocale();
   if (preview) {
+    const isPdf = /\.pdf($|\?)/i.test(preview);
     return (
       <div className="space-y-2">
         <label className="text-xs font-semibold text-on-surface-variant uppercase tracking-wider">
@@ -4846,11 +4898,34 @@ function UploadField({
           initial={{ opacity: 0, scale: 0.95 }}
           animate={{ opacity: 1, scale: 1 }}
         >
-          <img
-            src={preview}
-            alt="Preview"
-            className="w-full h-40 object-cover rounded-xl"
-          />
+          <a
+            href={preview}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="block rounded-xl overflow-hidden hover:opacity-95 transition-opacity"
+          >
+            {isPdf ? (
+              <div className="w-full h-40 rounded-xl border border-outline-variant bg-surface-container-low flex flex-col items-center justify-center gap-2">
+                <FileText className="w-10 h-10 text-primary" />
+                <span className="text-xs font-medium text-on-surface-variant">Documento PDF</span>
+              </div>
+            ) : (
+              <img
+                src={preview}
+                alt="Preview"
+                className="w-full h-40 object-cover rounded-xl"
+              />
+            )}
+          </a>
+          <a
+            href={preview}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="absolute bottom-2 right-2 px-2.5 py-1 rounded-lg bg-black/70 text-white text-xs font-medium flex items-center gap-1 hover:bg-black/85 transition-colors"
+          >
+            <Eye className="w-3.5 h-3.5" />
+            {t.common?.view || "Ver"}
+          </a>
           {!readOnly && (
             <button
               type="button"
@@ -4927,6 +5002,7 @@ function IdUploadField({
     position: string,
   ) => {
     if (slot?.url) {
+      const isPdf = /\.pdf($|\?)/i.test(slot.url);
       return (
         <motion.div
           key={`${slotKey}-preview`}
@@ -4934,11 +5010,36 @@ function IdUploadField({
           initial={{ opacity: 0, scale: 0.95 }}
           animate={{ opacity: 1, scale: 1 }}
         >
-          <img
-            src={slot.url}
-            alt={slot.name || position}
-            className="w-full h-32 object-cover rounded-xl"
-          />
+          <a
+            href={slot.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="block rounded-xl overflow-hidden hover:opacity-95 transition-opacity"
+          >
+            {isPdf ? (
+              <div className="w-full h-32 rounded-xl border border-outline-variant bg-surface-container-low flex flex-col items-center justify-center gap-1.5">
+                <FileText className="w-8 h-8 text-primary" />
+                <span className="text-[11px] font-medium text-on-surface-variant truncate max-w-[90%] px-2">
+                  {slot.name || "PDF"}
+                </span>
+              </div>
+            ) : (
+              <img
+                src={slot.url}
+                alt={slot.name || position}
+                className="w-full h-32 object-cover rounded-xl"
+              />
+            )}
+          </a>
+          <a
+            href={slot.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="absolute bottom-1 right-1 text-[10px] px-2 py-0.5 rounded bg-black/70 text-white flex items-center gap-1 hover:bg-black/85 transition-colors"
+          >
+            <Eye className="w-3 h-3" />
+            {t.common?.view || "Ver"}
+          </a>
           {!readOnly && (
             <button
               type="button"
@@ -5021,21 +5122,42 @@ function ReadOnlyField({
   multiline?: boolean;
 }) {
   const { t } = useLocale();
+  const parsedLinks = (() => {
+    if (!linkUrl) return [];
+    const trimmed = linkUrl.trim();
+    if (!trimmed) return [];
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (Array.isArray(parsed)) {
+        return parsed.map((u) => String(u).trim()).filter(Boolean);
+      }
+    } catch {
+      // Not JSON array
+    }
+    return [trimmed];
+  })();
+
   return (
     <div>
       <label className="text-xs font-semibold text-on-surface-variant uppercase tracking-wider">
         {label}
       </label>
-      {linkUrl ? (
-        <div className="mt-1">
-          <a
-            href={linkUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-primary hover:underline text-sm flex items-center gap-1"
-          >
-            <Eye className="w-3 h-3" /> {t.common?.view || "Ver"}
-          </a>
+      {parsedLinks.length > 0 ? (
+        <div className="mt-1 flex flex-wrap gap-2">
+          {parsedLinks.map((url, idx) => (
+            <a
+              key={idx}
+              href={url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-primary hover:underline text-sm flex items-center gap-1"
+            >
+              <Eye className="w-3 h-3" />{" "}
+              {parsedLinks.length > 1
+                ? `${t.common?.view || "Ver"} ${idx + 1}`
+                : t.common?.view || "Ver"}
+            </a>
+          ))}
         </div>
       ) : multiline ? (
         <p className="mt-1 text-on-surface whitespace-pre-wrap">{value}</p>

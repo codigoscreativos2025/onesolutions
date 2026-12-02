@@ -269,6 +269,7 @@ model ProjectDetails {
   remodelacionPaymentMethod String?
   otroPaymentMethod         String?
   otroDescripcion           String?
+  customDocs                String?  // JSON array de documentos personalizados [{name, url}]
 
   // Campos generales para todos los proyectos
   createdAt DateTime @default(now())
