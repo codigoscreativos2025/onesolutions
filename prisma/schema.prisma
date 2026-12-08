@@ -107,6 +107,7 @@ model Visit {
   cancellationReason String?
   finalizedAt DateTime?
   createdAt   DateTime   @default(now())
+  updatedAt   DateTime?  @updatedAt
   chatCreatedAt DateTime?
   chatCreatedBy Int?
   contractSignatures String?

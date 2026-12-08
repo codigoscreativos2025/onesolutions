@@ -348,7 +348,7 @@ interface VisitDetails {
   closer?: { id: number; name: string; email: string } | null;
   bill?: {
     id: number;
-    imageUrl: string;
+    imageUrl: string | null;
     phone: string;
     clientName: string | null;
     clientEmail: string | null;
@@ -1097,42 +1097,59 @@ export default function LeadDetailPage() {
     }
   };
 
-  // Clear one of the ID-del-Cliente slots (front or back). Calls the
-  // same PATCH route with null values so the server clears the column.
-  const handleBillFileClear = async (slot: "first" | "second") => {
+  // Clear one of the ID-del-Cliente slots (front or back) or the Power Bill.
+  // Calls the same PATCH route with null values so the server clears the column.
+  const handleBillFileClear = async (slot: "first" | "second" | "bill") => {
     try {
       const billData: Record<string, string | null> =
-        slot === "first"
-          ? { additionalFileUrl: null, additionalFileName: null }
-          : { additionalFile2Url: null, additionalFile2Name: null };
+        slot === "bill"
+          ? { imageUrl: null }
+          : slot === "first"
+            ? { additionalFileUrl: null, additionalFileName: null }
+            : { additionalFile2Url: null, additionalFile2Name: null };
       const res = await fetch(`/api/visits/${visit?.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          bill: { upsert: { create: billData, update: billData } },
+          bill: {
+            upsert: {
+              create: { phone: visit?.bill?.phone || "", ...billData },
+              update: billData,
+            },
+          },
         }),
       });
       if (!res.ok) {
         toast.error(t.pipeline?.leadDetails?.toasts?.fileDeleteError || "Error al eliminar el archivo");
         return;
       }
+      if (slot === "bill") {
+        setEditFields((prev) => ({ ...prev, electricBillUrl: "" }));
+        if (editFieldsRef.current) {
+          editFieldsRef.current.electricBillUrl = "";
+        }
+      }
       setVisit((prev) => {
         if (!prev) return prev;
         const projectDetailsMirror: Record<string, string | null> = {};
-        const first = slot === "first" ? null : prev.bill?.additionalFileUrl;
-        const second = slot === "second" ? null : prev.bill?.additionalFile2Url;
-        const arr = [];
-        if (first) arr.push(first);
-        if (second) arr.push(second);
-        projectDetailsMirror.idDocumentUrl =
-          arr.length > 0 ? JSON.stringify(arr) : null;
+        if (slot === "bill") {
+          projectDetailsMirror.electricBillUrl = null;
+        } else {
+          const first = slot === "first" ? null : prev.bill?.additionalFileUrl;
+          const second = slot === "second" ? null : prev.bill?.additionalFile2Url;
+          const arr = [];
+          if (first) arr.push(first);
+          if (second) arr.push(second);
+          projectDetailsMirror.idDocumentUrl =
+            arr.length > 0 ? JSON.stringify(arr) : null;
+        }
 
         fetch("/api/project-details", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             visitId: visit?.id,
-            idDocumentUrl: projectDetailsMirror.idDocumentUrl,
+            ...projectDetailsMirror,
           }),
         }).catch(() => {});
 
@@ -1145,6 +1162,7 @@ export default function LeadDetailPage() {
           } as any,
         };
       });
+      toast.success(t.pipeline?.leadDetails?.toasts?.fileDeleted || "Archivo eliminado");
     } catch {
       toast.error(t.pipeline?.leadDetails?.toasts?.fileDeleteError || "Error al eliminar el archivo");
     }
@@ -1274,7 +1292,14 @@ export default function LeadDetailPage() {
         ...(visit?.projectDetails || {}),
         [fieldName]: finalVal,
       };
-      setVisit((prev) => (prev ? { ...prev, projectDetails: updated } : prev));
+      setVisit((prev) => {
+        if (!prev) return prev;
+        const nextBill =
+          fieldName === "electricBillUrl" && !finalVal && prev.bill
+            ? { ...prev.bill, imageUrl: null }
+            : prev.bill;
+        return { ...prev, projectDetails: updated, bill: nextBill };
+      });
       setEditFields((prev) => ({ ...prev, [fieldName]: finalVal || "" }));
       if (editFieldsRef.current) {
         editFieldsRef.current[fieldName] = finalVal || "";
@@ -1285,6 +1310,20 @@ export default function LeadDetailPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ visitId, [fieldName]: finalVal }),
       });
+      if (fieldName === "electricBillUrl" && !finalVal && visit?.bill) {
+        await fetch(`/api/visits/${visitId}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            bill: {
+              upsert: {
+                create: { phone: visit.bill.phone || "", imageUrl: null },
+                update: { imageUrl: null },
+              },
+            },
+          }),
+        }).catch(() => {});
+      }
       toast.success("Foto eliminada");
     } catch {
       toast.error("Error al eliminar foto");
@@ -1945,6 +1984,7 @@ export default function LeadDetailPage() {
                   onAddTag={handleAddLeadTag}
                   onRemoveTag={handleRemoveLeadTag}
                   onBillFileUpload={handleBillFileUpload}
+                  onBillFileClear={handleBillFileClear}
                 />
                 <div className="mt-6">
                   <NotesPanel
@@ -2711,7 +2751,7 @@ function DatosLeadPanel({
     type: "imageUrl" | "additionalFileUrl" | "additionalFile2Url",
     file: File,
   ) => Promise<void>;
-  onBillFileClear?: (slot: "first" | "second") => Promise<void>;
+  onBillFileClear?: (slot: "first" | "second" | "bill") => Promise<void>;
   role?: string;
 }) {
   const { t } = useLocale();
@@ -2867,7 +2907,9 @@ function DatosLeadPanel({
               const f = e.target.files?.[0];
               if (f && onBillFileUpload) await onBillFileUpload("imageUrl", f);
             }}
-            onClear={() => {}}
+            onClear={() => {
+              if (!isReadOnly) onBillFileClear?.("bill");
+            }}
             readOnly={isReadOnly}
           />
         </div>
@@ -3010,7 +3052,7 @@ function DatosProjectFieldsPanel({
     type: "imageUrl" | "additionalFileUrl" | "additionalFile2Url",
     file: File,
   ) => Promise<void>;
-  onBillFileClear?: (slot: "first" | "second") => Promise<void>;
+  onBillFileClear?: (slot: "first" | "second" | "bill") => Promise<void>;
   role?: string;
 }) {
   const { t } = useLocale();
@@ -3302,7 +3344,7 @@ function DatosProjectPanel({
     type: "imageUrl" | "additionalFileUrl" | "additionalFile2Url",
     file: File,
   ) => Promise<void>;
-  onBillFileClear?: (slot: "first" | "second") => Promise<void>;
+  onBillFileClear?: (slot: "first" | "second" | "bill") => Promise<void>;
 }) {
   const { t } = useLocale();
   const i18nFieldLabels = t.pipeline?.leadDetails?.fieldLabels as Record<string, string> | undefined;

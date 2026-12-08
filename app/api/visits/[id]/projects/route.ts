@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { verifyApiAuth } from "@/lib/auth-utils";
+import { touchVisit } from "@/lib/visit-activity";
 
 export async function POST(request: Request) {
   const authRes = await verifyApiAuth();
@@ -49,6 +50,8 @@ export async function POST(request: Request) {
         })),
       });
     }
+
+    await touchVisit(visitId);
 
     return NextResponse.json({ success: true });
   } catch (error) {

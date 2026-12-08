@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { auth } from '@/auth';
+import { computeVisitLastActivityAt } from '@/lib/visit-activity';
 export const dynamic = 'force-dynamic';
 
 import { COMMON_FIELDS, OPTIONAL_FIELDS, FILE_FIELD_KEYS } from '@/lib/project-constants';
@@ -120,6 +121,11 @@ export async function GET() {
             },          },
         },
         projectDetails: true,
+        notes: {
+          orderBy: { createdAt: 'desc' },
+          take: 1,
+          select: { createdAt: true },
+        },
         bill: {
           select: { clientName: true, clientEmail: true, phone: true, imageUrl: true, additionalFileUrl: true }
         }
@@ -154,18 +160,20 @@ export async function GET() {
       : [];
 
     const enriched = visits.map((v) => {
-      // Calcular la fecha efectiva para ordenamiento:
-      // Para CLOSED/PROJECT: usar closingDate > completedAt > createdAt
-      // Para otras etapas: usar createdAt
-      const effectiveDate = (v.stage === "CLOSED" || v.stage === "PROJECT")
+      const lastActivityAt = computeVisitLastActivityAt(v);
+      // Para CLOSED: fecha oficial del cierre (closingDate > completedAt > createdAt)
+      // Para etapas activas (Leads, Potential Leads, In Project, Cancelled): última actualización real
+      const effectiveDate = v.stage === "CLOSED"
         ? (v.projectDetails?.closingDate || v.completedAt || v.createdAt)
-        : v.createdAt;
+        : lastActivityAt;
 
       return {
         id: v.id,
         stage: v.stage,
         createdAt: v.createdAt,
+        updatedAt: v.updatedAt,
         completedAt: v.completedAt,
+        lastActivityAt: lastActivityAt,
         effectiveDate: effectiveDate,
         contractFields: v.contractFields,
         parcel: v.parcel,
@@ -203,16 +211,31 @@ export async function GET() {
       }
     }
 
-    // Ordenar CLOSED y PROJECT por effectiveDate desc (más reciente arriba)
-    for (const stage of ["CLOSED", "PROJECT"]) {
+    // Ordenar todas las columnas:
+    // - CLOSED por fecha de cierre desc (desempate por última actividad desc)
+    // - IN_PROGRESS, PROPOSAL_ACCEPTED, PROJECT, CANCELLED por última actividad desc
+    grouped.CLOSED.sort((a, b) => {
+      const aClose = new Date(a.effectiveDate ?? a.createdAt).getTime();
+      const bClose = new Date(b.effectiveDate ?? b.createdAt).getTime();
+      if (bClose !== aClose) return bClose - aClose;
+      const aAct = new Date(a.lastActivityAt ?? a.createdAt).getTime();
+      const bAct = new Date(b.lastActivityAt ?? b.createdAt).getTime();
+      return bAct - aAct;
+    });
+
+    for (const stage of ["IN_PROGRESS", "PROPOSAL_ACCEPTED", "PROJECT", "CANCELLED"]) {
       grouped[stage].sort((a, b) => {
-        const aDate = new Date(a.effectiveDate ?? a.createdAt).getTime();
-        const bDate = new Date(b.effectiveDate ?? b.createdAt).getTime();
-        return bDate - aDate;
+        const aAct = new Date(a.lastActivityAt ?? a.createdAt).getTime();
+        const bAct = new Date(b.lastActivityAt ?? b.createdAt).getTime();
+        return bAct - aAct;
       });
     }
 
-    return NextResponse.json(grouped);
+    return NextResponse.json(grouped, {
+      headers: {
+        "Cache-Control": "no-store, no-cache, must-revalidate",
+      },
+    });
   } catch (error) {
     console.error('Error fetching kanban data:', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });

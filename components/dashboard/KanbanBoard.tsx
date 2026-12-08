@@ -67,7 +67,9 @@ interface KanbanVisit {
   id: number;
   stage: string;
   createdAt: string;
+  updatedAt?: string | null;
   completedAt?: string | null;
+  lastActivityAt?: string | null;
   effectiveDate?: string | null;
   assignedAt?: string | null;
   contractFields?: string | null;
@@ -159,7 +161,9 @@ export function KanbanBoard({
   const fetchData = useCallback(async () => {
     setError(null);
     try {
-      const res = await fetch(`/api/visits/kanban?_t=${Date.now()}`);
+      const res = await fetch(`/api/visits/kanban?_t=${Date.now()}`, {
+        cache: "no-store",
+      });
       if (!res.ok) throw new Error("Failed to fetch");
       const json = await res.json();
       setData(json);
@@ -182,15 +186,49 @@ export function KanbanBoard({
       const visit = data[sourceStage]?.find((v) => v.id === visitId);
       if (!visit) return;
 
+      const nowIso = new Date().toISOString();
       setData((prev) => {
         const next = { ...prev };
         next[sourceStage] = (next[sourceStage] || []).filter(
           (v) => v.id !== visitId,
         );
-        next[targetStage] = [
-          { ...visit, stage: targetStage },
-          ...(next[targetStage] || []),
-        ];
+        const updatedVisit: KanbanVisit = {
+          ...visit,
+          stage: targetStage,
+          updatedAt: nowIso,
+          lastActivityAt: nowIso,
+          ...(targetStage === "CLOSED"
+            ? {
+                completedAt:
+                  (visit.projectDetails?.closingDate as string | undefined) ||
+                  visit.completedAt ||
+                  nowIso,
+                effectiveDate:
+                  (visit.projectDetails?.closingDate as string | undefined) ||
+                  visit.completedAt ||
+                  nowIso,
+              }
+            : { effectiveDate: nowIso }),
+        };
+        const targetList = [updatedVisit, ...(next[targetStage] || [])];
+        if (targetStage === "CLOSED") {
+          targetList.sort((a, b) => {
+            const aClose = new Date(
+              (a.projectDetails?.closingDate as string | undefined) ||
+                a.completedAt ||
+                a.effectiveDate ||
+                a.createdAt,
+            ).getTime();
+            const bClose = new Date(
+              (b.projectDetails?.closingDate as string | undefined) ||
+                b.completedAt ||
+                b.effectiveDate ||
+                b.createdAt,
+            ).getTime();
+            return bClose - aClose;
+          });
+        }
+        next[targetStage] = targetList;
         return next;
       });
 
@@ -878,11 +916,14 @@ function KanbanCard({
         <span className="truncate max-w-[100px]">
           {(() => {
             const displayDate =
-              (visit.stage === "CLOSED" || visit.stage === "PROJECT")
+              visit.stage === "CLOSED"
                 ? (visit.projectDetails?.closingDate
                     ? String(visit.projectDetails.closingDate)
-                    : visit.effectiveDate || visit.completedAt || visit.createdAt)
-                : visit.createdAt;
+                    : visit.completedAt || visit.effectiveDate || visit.createdAt)
+                : (visit.lastActivityAt ||
+                    visit.effectiveDate ||
+                    visit.updatedAt ||
+                    visit.createdAt);
             return displayDate ? new Date(displayDate).toLocaleDateString() : "—";
           })()}
         </span>

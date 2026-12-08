@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { auth } from "@/auth";
+import { touchVisit } from "@/lib/visit-activity";
 
 export const dynamic = "force-dynamic";
 
@@ -114,6 +115,7 @@ export async function POST(
           user: { select: { id: true, name: true, role: true } },
         },
       });
+      await touchVisit(parseInt(visitId));
       return NextResponse.json(note);
     } else {
       const parcel = await prisma.parcel.findFirst({

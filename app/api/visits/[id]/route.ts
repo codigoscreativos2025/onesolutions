@@ -1,5 +1,6 @@
 import { verifyApiAuth } from "@/lib/auth-utils";
 import { prisma } from "@/lib/prisma";
+import { touchVisit } from "@/lib/visit-activity";
 import { NextResponse } from "next/server";
 export const dynamic = "force-dynamic";
 
@@ -51,6 +52,7 @@ export async function PATCH(
         data: projectTypeIds.map((ptId: number) => ({ visitId, projectTypeId: ptId })),
       });
     }
+    await touchVisit(visitId);
   }
 
   // Handle bill upsert separately (Prisma doesn't support nested upsert in visit.update for SQLite)
@@ -62,6 +64,7 @@ export async function PATCH(
     } else {
       await prisma.bill.create({ data: { ...billData, visitId } });
     }
+    await touchVisit(visitId);
 
     const newClientName = typeof billData.clientName === "string" ? billData.clientName.trim() : null;
     if (newClientName) {
@@ -123,6 +126,7 @@ export async function PATCH(
         });
       }
     }
+    await touchVisit(visitId);
   }
 
   if (partnerId !== undefined && visit.parcelId) {
@@ -160,6 +164,7 @@ export async function PATCH(
         });
       }
     }
+    await touchVisit(visitId);
   }
 
 
@@ -192,6 +197,7 @@ export async function PATCH(
       });
     }
 
+    await touchVisit(visitId);
     return NextResponse.json({ success: true });
   }
 

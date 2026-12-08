@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { auth } from "@/auth";
+import { touchVisit } from "@/lib/visit-activity";
 export const dynamic = 'force-dynamic';
 
 export async function GET(request: Request) {
@@ -134,12 +135,14 @@ export async function POST(request: Request) {
         }
       }
 
-      // If closingDate was updated, ensure visit.completedAt is also synced
+      // If closingDate was updated, ensure visit.completedAt is also synced; always bump updatedAt
       if (filteredDetails.closingDate instanceof Date) {
         await prisma.visit.update({
           where: { id: parsedVisitId },
           data: { completedAt: filteredDetails.closingDate },
         }).catch((e) => console.error("Error syncing completedAt:", e));
+      } else {
+        await touchVisit(parsedVisitId);
       }
     } catch (prismaError: unknown) {
       const msg = (prismaError as Error).message || String(prismaError);
@@ -230,6 +233,8 @@ export async function PATCH(request: Request) {
         where: { id: parsedVisitId },
         data: { completedAt: processedDetails.closingDate },
       }).catch((e) => console.error("Error syncing completedAt in PATCH:", e));
+    } else {
+      await touchVisit(parsedVisitId);
     }
 
     return NextResponse.json(result);
