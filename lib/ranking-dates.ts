@@ -130,6 +130,11 @@ export function getRankingDateRange(
     startD = 1;
     endM = quarterEndMonth;
     endD = lastDay;
+  } else if (period === "year") {
+    startM = 1;
+    startD = 1;
+    endM = 12;
+    endD = 31;
   } else if (period === "custom") {
     const parseIsoDate = (val?: string | null) => {
       if (!val || !/^\d{4}-\d{2}-\d{2}$/.test(val.trim())) return null;

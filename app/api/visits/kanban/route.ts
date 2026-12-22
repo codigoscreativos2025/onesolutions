@@ -118,7 +118,16 @@ export async function GET() {
           include: {
             projectType: {
               select: { id: true, name: true },
-            },          },
+            },
+          },
+        },
+        commissions: {
+          select: {
+            userId: true,
+            percentage: true,
+            role: true,
+            user: { select: { id: true, name: true } },
+          },
         },
         projectDetails: true,
         notes: {
@@ -180,6 +189,8 @@ export async function GET() {
         setter: v.setter,
         closer: v.closer,
         projects: v.projects,
+        commissions: v.commissions,
+        bill: v.bill ? { clientName: v.bill.clientName } : null,
         projectDetails: v.projectDetails,
         progress: computeProgress(
           { 

@@ -88,6 +88,15 @@ const FIELD_LABEL_MAP: Record<string, string> = {
   otherCostPrice: "Costo",
   otherSalePrice: "Precio de Venta",
   otherCommission: "Comisión",
+  fenceCostPrice: "Precio Costo Fence",
+  fenceSalePrice: "Precio Venta Fence",
+  fenceCommission: "Comisión Fence",
+  gutterCostPrice: "Precio Costo Gutters",
+  gutterSalePrice: "Precio Venta Gutters",
+  gutterCommission: "Comisión Gutters",
+  remodelacionCostPrice: "Precio Costo Remodelación",
+  remodelacionSalePrice: "Precio Venta Remodelación",
+  remodelacionCommission: "Comisión Remodelación",
   generalCostPrice: "Costo",
   generalSalePrice: "Precio Total",
 };
@@ -113,6 +122,11 @@ import {
   OPTIONAL_FIELDS,
   FILE_FIELD_KEYS,
 } from "@/lib/project-constants";
+import {
+  computeVisitFinancials,
+  getProjectTypeFinanceMapping,
+  toFiniteNumber,
+} from "@/lib/project-finance";
 
 const FIELD_TYPES: Record<string, string> = {
   closingDate: "date",
@@ -123,6 +137,10 @@ const FIELD_TYPES: Record<string, string> = {
   solarCommission: "number",
   roofCommission: "number",
   waterCommission: "number",
+  fenceCommission: "number",
+  gutterCommission: "number",
+  remodelacionCommission: "number",
+  otherCommission: "number",
   panelsUpCount: "number",
   panelsDownCount: "number",
   solarCostPrice: "number",
@@ -131,6 +149,14 @@ const FIELD_TYPES: Record<string, string> = {
   roofSalePrice: "number",
   waterCostPrice: "number",
   waterSalePrice: "number",
+  fenceCostPrice: "number",
+  fenceSalePrice: "number",
+  gutterCostPrice: "number",
+  gutterSalePrice: "number",
+  remodelacionCostPrice: "number",
+  remodelacionSalePrice: "number",
+  otherCostPrice: "number",
+  otherSalePrice: "number",
   siteSurveyDate: "date",
   waterSystemType: "select",
   hoaInfo: "text",
@@ -470,11 +496,21 @@ export default function LeadDetailPage() {
   );
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const [notAvailTags, setNotAvailTags] = useState<any[]>([]);
+  const [repUsers, setRepUsers] = useState<{ id: number; name: string; role: string }[]>([]);
   const hasInitializedEditFields = useRef(false);
 
   useEffect(() => {
     hasInitializedEditFields.current = false;
   }, [visitId]);
+
+  useEffect(() => {
+    fetch("/api/users/reps")
+      .then((r) => (r.ok ? r.json() : []))
+      .then((data) => {
+        if (Array.isArray(data)) setRepUsers(data);
+      })
+      .catch(() => {});
+  }, []);
 
   const [scheduleDate, setScheduleDate] = useState("");
   const [scheduleTime, setScheduleTime] = useState("");
@@ -1331,6 +1367,27 @@ export default function LeadDetailPage() {
   };
 
   const handleRequestClose = async () => {
+    const mergedDetails: Record<string, unknown> = {
+      ...(visit?.projectDetails || {}),
+      ...editFieldsRef.current,
+    };
+    const missingPriceProjects: string[] = [];
+    for (const vp of visit?.projects || []) {
+      const ptName = vp.projectType?.name || "";
+      if (!ptName || ptName.toLowerCase() === "campos comunes") continue;
+      const mapping = getProjectTypeFinanceMapping(ptName);
+      const val = toFiniteNumber(mergedDetails[mapping.saleKey]);
+      if (val <= 0) {
+        missingPriceProjects.push(ptName);
+      }
+    }
+    if (missingPriceProjects.length > 0) {
+      toast.error(
+        `Ingresa un Precio de Venta ($) mayor a 0 para: ${missingPriceProjects.join(", ")}`,
+      );
+      return;
+    }
+
     try {
       const res = await fetch(`/api/visits/${visitId}/request-close`, {
         method: "POST",
@@ -1985,6 +2042,7 @@ export default function LeadDetailPage() {
                   onRemoveTag={handleRemoveLeadTag}
                   onBillFileUpload={handleBillFileUpload}
                   onBillFileClear={handleBillFileClear}
+                  repUsers={repUsers}
                 />
                 <div className="mt-6">
                   <NotesPanel
@@ -2018,6 +2076,7 @@ export default function LeadDetailPage() {
                   onFileFieldRemove={handleFileRemoveField}
                   onBillFileUpload={handleBillFileUpload}
                   onBillFileClear={handleBillFileClear}
+                  repUsers={repUsers}
                 />
                 <div className="mt-6">
                   <NotesPanel
@@ -2360,6 +2419,7 @@ function FieldRow({
   onFileRemove,
   fileUrl,
   required,
+  repUsers,
 }: {
   label: string;
   value: string;
@@ -2373,6 +2433,7 @@ function FieldRow({
   onFileRemove?: (fieldName: string, url: string) => void;
   fileUrl?: string;
   required?: boolean;
+  repUsers?: { id: number; name: string; role: string }[];
 }) {
   const { t } = useLocale();
   if (readOnly && !isFile) {
@@ -2600,6 +2661,41 @@ function FieldRow({
           readOnly={readOnly}
           className="w-full h-12 px-4 rounded-xl bg-surface-container-low border border-outline-variant focus:border-primary focus:ring-1 focus:ring-primary outline-none text-on-surface transition-colors"
         />
+      </div>
+    );
+  }
+
+  if (
+    (field === "primaryRep" || field === "secondaryRep" || field === "tertiaryRep") &&
+    repUsers &&
+    repUsers.length > 0
+  ) {
+    const hasCustomLegacyValue =
+      Boolean(value?.trim()) &&
+      !repUsers.some((u) => u.name.toLowerCase().trim() === value.toLowerCase().trim());
+    return (
+      <div className="space-y-1.5">
+        <label className="text-xs font-semibold text-on-surface-variant uppercase tracking-wider flex items-center flex-wrap gap-1">
+          {label}
+          <RequiredBadge required={required} />
+        </label>
+        <select
+          value={value}
+          onChange={(e) => onChange?.(field, e.target.value)}
+          onBlur={onBlur}
+          disabled={readOnly}
+          className="w-full h-12 px-4 rounded-xl bg-surface-container-low border border-outline-variant focus:border-primary focus:ring-1 focus:ring-primary outline-none text-on-surface transition-colors"
+        >
+          <option value="">{t.common?.selectOption || "Seleccionar vendedor..."}</option>
+          {hasCustomLegacyValue && (
+            <option value={value}>{value} (registro previo)</option>
+          )}
+          {repUsers.map((u) => (
+            <option key={u.id} value={u.name}>
+              {u.name}
+            </option>
+          ))}
+        </select>
       </div>
     );
   }
@@ -3026,6 +3122,7 @@ function DatosProjectFieldsPanel({
   onBillFileUpload,
   onBillFileClear,
   role,
+  repUsers,
 }: {
   visit: VisitDetails;
   editFields: Record<string, string>;
@@ -3054,6 +3151,7 @@ function DatosProjectFieldsPanel({
   ) => Promise<void>;
   onBillFileClear?: (slot: "first" | "second" | "bill") => Promise<void>;
   role?: string;
+  repUsers?: { id: number; name: string; role: string }[];
 }) {
   const { t } = useLocale();
   const i18nFieldLabels = t.pipeline?.leadDetails?.fieldLabels as Record<string, string> | undefined;
@@ -3198,6 +3296,7 @@ function DatosProjectFieldsPanel({
                       ? true
                       : false
                 }
+                repUsers={repUsers}
               />
             ))}
           </div>
@@ -3317,6 +3416,7 @@ function DatosProjectPanel({
   isPartnerView,
   onBillFileUpload,
   onBillFileClear,
+  repUsers,
 }: {
   visit: VisitDetails;
   editFields: Record<string, string>;
@@ -3345,6 +3445,7 @@ function DatosProjectPanel({
     file: File,
   ) => Promise<void>;
   onBillFileClear?: (slot: "first" | "second" | "bill") => Promise<void>;
+  repUsers?: { id: number; name: string; role: string }[];
 }) {
   const { t } = useLocale();
   const i18nFieldLabels = t.pipeline?.leadDetails?.fieldLabels as Record<string, string> | undefined;
@@ -3460,6 +3561,40 @@ function DatosProjectPanel({
               style={{ width: `${progress}%` }}
             />
           </div>
+          {role !== "PARTNER" && (() => {
+            const liveFin = computeVisitFinancials({
+              projects: visit.projects,
+              projectDetails: { ...pd, ...editFields },
+            });
+            if (liveFin.byProjectType.length === 0 && liveFin.totalSale <= 0) return null;
+            const fmt = (n: number) =>
+              new Intl.NumberFormat("en-US", {
+                style: "currency",
+                currency: "USD",
+                maximumFractionDigits: 0,
+              }).format(n);
+            return (
+              <div className="pt-2 border-t border-outline-variant/30 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex flex-wrap gap-1.5">
+                  {liveFin.byProjectType.map((item) => (
+                    <span
+                      key={item.projectTypeId}
+                      className={`px-2 py-0.5 rounded-full font-medium ${
+                        item.sale > 0
+                          ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
+                          : "bg-amber-500/10 text-amber-700 dark:text-amber-400"
+                      }`}
+                    >
+                      {item.projectTypeName}: {item.sale > 0 ? fmt(item.sale) : "Sin precio"}
+                    </span>
+                  ))}
+                </div>
+                <span className="font-bold text-on-surface">
+                  Total Venta: {fmt(liveFin.totalSale)}
+                </span>
+              </div>
+            );
+          })()}
         </div>
         {progress === 100 && (
           <div className="mt-4 flex gap-3 flex-wrap items-center">
@@ -3573,6 +3708,7 @@ function DatosProjectPanel({
                     ? true
                     : false
               }
+              repUsers={repUsers}
             />
           ))}
         </div>
@@ -3787,6 +3923,44 @@ function DatosClosedPanel({
 
   return (
     <div className="space-y-6">
+      {role !== "PARTNER" && (() => {
+        const closedFin = computeVisitFinancials({
+          projects: visit.projects,
+          projectDetails: pd,
+        });
+        if (closedFin.totalSale <= 0 && closedFin.byProjectType.length === 0) return null;
+        const fmt = (n: number) =>
+          new Intl.NumberFormat("en-US", {
+            style: "currency",
+            currency: "USD",
+            maximumFractionDigits: 0,
+          }).format(n);
+        return (
+          <div className="glass-panel p-4 rounded-xl border-l-4 border-l-emerald-500 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wider text-on-surface-variant">
+                Resumen Financiero del Cierre
+              </p>
+              <div className="flex flex-wrap gap-1.5 mt-1.5">
+                {closedFin.byProjectType.map((item) => (
+                  <span
+                    key={item.projectTypeId}
+                    className="px-2.5 py-0.5 rounded-full bg-surface-container-low text-xs font-medium text-on-surface"
+                  >
+                    {item.projectTypeName}: {fmt(item.sale)}
+                  </span>
+                ))}
+              </div>
+            </div>
+            <div className="text-right">
+              <p className="text-xs text-on-surface-variant">Total Vendido</p>
+              <p className="text-2xl font-bold text-emerald-600 dark:text-emerald-400">
+                {fmt(closedFin.totalSale)}
+              </p>
+            </div>
+          </div>
+        );
+      })()}
       <ClientInfoPanel isReadOnly visit={visit} role={role} />
 
       <Panel title={t.pipeline?.leadDetails?.panels?.documents || "Documentos"} icon={FileText}>

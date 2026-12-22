@@ -96,7 +96,7 @@ async function seedProjectFields() {
     { projectTypeId: solar.id, fieldName: "panelsDownCount", fieldLabel: "Bajar paneles (cuantos)", fieldType: "number", isRequired: false, order: 12 },
     { projectTypeId: solar.id, fieldName: "panelsUpCount", fieldLabel: "Subir paneles (cuantos)", fieldType: "number", isRequired: false, order: 13 },
     { projectTypeId: solar.id, fieldName: "solarCostPrice", fieldLabel: "Costo", fieldType: "number", isRequired: false, order: 14 },
-    { projectTypeId: solar.id, fieldName: "solarSalePrice", fieldLabel: "Precio de Venta", fieldType: "number", isRequired: false, order: 15 },
+    { projectTypeId: solar.id, fieldName: "solarSalePrice", fieldLabel: "Precio de Venta", fieldType: "number", isRequired: true, order: 15 },
     { projectTypeId: solar.id, fieldName: "solarCommission", fieldLabel: "Comisión", fieldType: "number", isRequired: false, order: 16 },
     { projectTypeId: solar.id, fieldName: "panelsPhotoUrl", fieldLabel: "Fotos de paneles y techo", fieldType: "photos", options: JSON.stringify({multiple: true, max: 10}), isRequired: false, order: 17 },
 
@@ -108,32 +108,32 @@ async function seedProjectFields() {
     { projectTypeId: techo.id, fieldName: "roofReportUrl", fieldLabel: "Reporte de techo", fieldType: "file", isRequired: true, order: 5 },
     { projectTypeId: techo.id, fieldName: "propertyPhotosJson", fieldLabel: "Fotos de la propiedad (min 20)", fieldType: "photos", options: JSON.stringify({multiple: true, max: 20}), isRequired: true, order: 6 },
     { projectTypeId: techo.id, fieldName: "roofCostPrice", fieldLabel: "Costo", fieldType: "number", isRequired: false, order: 7 },
-    { projectTypeId: techo.id, fieldName: "roofSalePrice", fieldLabel: "Precio de Venta", fieldType: "number", isRequired: false, order: 8 },
+    { projectTypeId: techo.id, fieldName: "roofSalePrice", fieldLabel: "Precio de Venta", fieldType: "number", isRequired: true, order: 8 },
     { projectTypeId: techo.id, fieldName: "roofCommission", fieldLabel: "Comisión", fieldType: "number", isRequired: false, order: 9 },
 
     // Purificador de Agua
     { projectTypeId: purificador.id, fieldName: "waterPaymentMethod", fieldLabel: "Método de Pago", fieldType: "select", options: PAYMENT_OPTIONS, isRequired: true, order: 1 },
     { projectTypeId: purificador.id, fieldName: "waterSystemType", fieldLabel: "Tipo de tratamiento", fieldType: "select", options: JSON.stringify(["Sistema completo (softener & R.O)","Softener","R.O (Osmosis reverse)","Sistema de pozo"]), isRequired: true, order: 2 },
     { projectTypeId: purificador.id, fieldName: "waterCostPrice", fieldLabel: "Costo", fieldType: "number", isRequired: false, order: 3 },
-    { projectTypeId: purificador.id, fieldName: "waterSalePrice", fieldLabel: "Precio de Venta", fieldType: "number", isRequired: false, order: 4 },
+    { projectTypeId: purificador.id, fieldName: "waterSalePrice", fieldLabel: "Precio de Venta", fieldType: "number", isRequired: true, order: 4 },
     { projectTypeId: purificador.id, fieldName: "waterCommission", fieldLabel: "Comisión", fieldType: "number", isRequired: false, order: 5 },
 
     // Fence
     { projectTypeId: fence.id, fieldName: "fencePaymentMethod", fieldLabel: "Método de Pago", fieldType: "select", options: PAYMENT_OPTIONS, isRequired: true, order: 1 },
     { projectTypeId: fence.id, fieldName: "fenceCostPrice", fieldLabel: "Costo", fieldType: "number", isRequired: false, order: 2 },
-    { projectTypeId: fence.id, fieldName: "fenceSalePrice", fieldLabel: "Precio de Venta", fieldType: "number", isRequired: false, order: 3 },
+    { projectTypeId: fence.id, fieldName: "fenceSalePrice", fieldLabel: "Precio de Venta", fieldType: "number", isRequired: true, order: 3 },
     { projectTypeId: fence.id, fieldName: "fenceCommission", fieldLabel: "Comisión", fieldType: "number", isRequired: false, order: 4 },
 
     // Gutters
     { projectTypeId: gutters.id, fieldName: "gutterPaymentMethod", fieldLabel: "Método de Pago", fieldType: "select", options: PAYMENT_OPTIONS, isRequired: true, order: 1 },
     { projectTypeId: gutters.id, fieldName: "gutterCostPrice", fieldLabel: "Costo", fieldType: "number", isRequired: false, order: 2 },
-    { projectTypeId: gutters.id, fieldName: "gutterSalePrice", fieldLabel: "Precio de Venta", fieldType: "number", isRequired: false, order: 3 },
+    { projectTypeId: gutters.id, fieldName: "gutterSalePrice", fieldLabel: "Precio de Venta", fieldType: "number", isRequired: true, order: 3 },
     { projectTypeId: gutters.id, fieldName: "gutterCommission", fieldLabel: "Comisión", fieldType: "number", isRequired: false, order: 4 },
 
     // Remodelacion
     { projectTypeId: remodelacion.id, fieldName: "remodelacionPaymentMethod", fieldLabel: "Método de Pago", fieldType: "select", options: PAYMENT_OPTIONS, isRequired: true, order: 1 },
     { projectTypeId: remodelacion.id, fieldName: "remodelacionCostPrice", fieldLabel: "Costo", fieldType: "number", isRequired: false, order: 2 },
-    { projectTypeId: remodelacion.id, fieldName: "remodelacionSalePrice", fieldLabel: "Precio de Venta", fieldType: "number", isRequired: false, order: 3 },
+    { projectTypeId: remodelacion.id, fieldName: "remodelacionSalePrice", fieldLabel: "Precio de Venta", fieldType: "number", isRequired: true, order: 3 },
     { projectTypeId: remodelacion.id, fieldName: "remodelacionCommission", fieldLabel: "Comisión", fieldType: "number", isRequired: false, order: 4 },
 
     // Otros

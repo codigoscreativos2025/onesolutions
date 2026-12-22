@@ -1,6 +1,10 @@
 import { auth } from "@/auth";
 import { prisma } from "@/lib/prisma";
 import { NextRequest, NextResponse } from "next/server";
+import { buildAdminAnalyticsPayload } from "@/lib/metrics-analytics";
+import { computeVisitFinancials } from "@/lib/project-finance";
+import { getRankingDateRange, isTimestampInRange } from "@/lib/ranking-dates";
+import { isRealLeadVisit, isClosedProjectInRange } from "@/lib/ranking-metrics";
 export const dynamic = "force-dynamic";
 
 function getDateRanges() {
@@ -41,6 +45,10 @@ export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
   const type = searchParams.get("type");
   const mode = searchParams.get("mode");
+  const period = searchParams.get("period") || "all";
+  const startDate = searchParams.get("startDate");
+  const endDate = searchParams.get("endDate");
+  const sellerIdParam = searchParams.get("sellerId");
 
   const { startOfToday, startOfWeek, startOfMonth } = getDateRanges();
 
@@ -55,60 +63,44 @@ export async function GET(request: NextRequest) {
 
   // ── ADMIN VIEW ──────────────────────────────────────────────
   if (type === "admin") {
-    const adminWhere = {};
+    const dayRange = getRankingDateRange("day");
+    const weekRange = getRankingDateRange("week");
+    const monthRange = getRankingDateRange("month");
+    const yearRange = getRankingDateRange("year");
 
-      const [
-      doorsToday,
-      doorsWeek,
-      doorsMonth,
-      doorsTotal,
-      leadsToday,
-      leadsWeek,
-      leadsMonth,
-      leadsTotal,
-      closedToday,
-      closedWeek,
-      closedMonth,
-      closedTotal,
-      billingDetails,
+    const [
+      allVisitsForAdmin,
       topClosersRaw,
       topSettersRaw,
     ] = await Promise.all([
-      prisma.visit.count({ where: { ...adminWhere, createdAt: { gte: startOfToday } } }),
-      prisma.visit.count({ where: { ...adminWhere, createdAt: { gte: startOfWeek } } }),
-      prisma.visit.count({ where: { ...adminWhere, createdAt: { gte: startOfMonth } } }),
-      prisma.visit.count({ where: { ...adminWhere } }),
-      prisma.visit.count({
-        where: { ...adminWhere, stage: "PROPOSAL_ACCEPTED", createdAt: { gte: startOfToday } },
-      }),
-      prisma.visit.count({
-        where: { ...adminWhere, stage: "PROPOSAL_ACCEPTED", createdAt: { gte: startOfWeek } },
-      }),
-      prisma.visit.count({
-        where: { ...adminWhere, stage: "PROPOSAL_ACCEPTED", createdAt: { gte: startOfMonth } },
-      }),
-      prisma.visit.count({
-        where: { ...adminWhere, stage: "PROPOSAL_ACCEPTED" },
-      }),
-      prisma.visit.count({
-        where: { ...adminWhere, stage: "CLOSED", completedAt: { gte: startOfToday } },
-      }),
-      prisma.visit.count({
-        where: { ...adminWhere, stage: "CLOSED", completedAt: { gte: startOfWeek } },
-      }),
-      prisma.visit.count({
-        where: { ...adminWhere, stage: "CLOSED", completedAt: { gte: startOfMonth } },
-      }),
-      prisma.visit.count({
-        where: { ...adminWhere, stage: "CLOSED" },
-      }),
-      prisma.projectDetails.findMany({
-        where: { visit: { stage: "CLOSED" } },
+      prisma.visit.findMany({
+        where: { stage: { not: "CANCELLED" } },
         select: {
-          roofSalePrice: true,
-          solarSalePrice: true,
-          waterSalePrice: true,
-          otherSalePrice: true,
+          id: true,
+          parcelId: true,
+          setterId: true,
+          closerId: true,
+          stage: true,
+          scheduledAt: true,
+          completedAt: true,
+          leadGeneratedAt: true,
+          legacyNotes: true,
+          createdAt: true,
+          bill: {
+            select: {
+              phone: true,
+              clientName: true,
+              clientEmail: true,
+              imageUrl: true,
+              additionalFileUrl: true,
+            },
+          },
+          projectDetails: true,
+          projects: {
+            select: {
+              projectType: { select: { id: true, name: true } },
+            },
+          },
         },
       }),
       prisma.visit.groupBy({
@@ -121,16 +113,49 @@ export async function GET(request: NextRequest) {
       prisma.visit.groupBy({
         by: ["setterId"],
         _count: { setterId: true },
+        where: { stage: { not: "CANCELLED" } },
         orderBy: { _count: { setterId: "desc" } },
         take: 3,
       }),
     ]);
 
-    const totalBilling = billingDetails.reduce(
-      (sum, p) =>
-        sum + (p.roofSalePrice || 0) + (p.solarSalePrice || 0) + (p.waterSalePrice || 0) + (p.otherSalePrice || 0),
-      0
-    );
+    let doorsToday = 0, doorsWeek = 0, doorsMonth = 0, doorsTotal = 0;
+    let leadsToday = 0, leadsWeek = 0, leadsMonth = 0, leadsTotal = 0;
+    let closedToday = 0, closedWeek = 0, closedMonth = 0, closedTotal = 0;
+    let totalBilling = 0, totalBillingWeek = 0, totalBillingMonth = 0, totalBillingYear = 0;
+
+    for (const v of allVisitsForAdmin) {
+      doorsTotal++;
+      if (isTimestampInRange(v.createdAt, dayRange)) doorsToday++;
+      if (isTimestampInRange(v.createdAt, weekRange)) doorsWeek++;
+      if (isTimestampInRange(v.createdAt, monthRange)) doorsMonth++;
+
+      if (isRealLeadVisit(v)) {
+        const leadTs = v.leadGeneratedAt || v.createdAt;
+        leadsTotal++;
+        if (isTimestampInRange(leadTs, dayRange)) leadsToday++;
+        if (isTimestampInRange(leadTs, weekRange)) leadsWeek++;
+        if (isTimestampInRange(leadTs, monthRange)) leadsMonth++;
+      }
+
+      if (v.stage === "CLOSED") {
+        closedTotal++;
+        const sale = computeVisitFinancials(v).totalSale;
+        totalBilling += sale;
+        if (isClosedProjectInRange(v, dayRange)) closedToday++;
+        if (isClosedProjectInRange(v, weekRange)) {
+          closedWeek++;
+          totalBillingWeek += sale;
+        }
+        if (isClosedProjectInRange(v, monthRange)) {
+          closedMonth++;
+          totalBillingMonth += sale;
+        }
+        if (isClosedProjectInRange(v, yearRange)) {
+          totalBillingYear += sale;
+        }
+      }
+    }
 
     const topClosers = await resolveUserNames(
       topClosersRaw
@@ -155,6 +180,9 @@ export async function GET(request: NextRequest) {
       projectsClosedMonth: closedMonth,
       projectsClosedTotal: closedTotal,
       totalBilling,
+      totalBillingWeek,
+      totalBillingMonth,
+      totalBillingYear,
       topClosers,
       topSetters,
     });
@@ -221,224 +249,129 @@ export async function GET(request: NextRequest) {
     });
   }
 
-  // ── EXISTING FULL RESPONSE (BACKWARD COMPATIBLE) ────────────
-  const [
-    doorsKnocked,
-    parcels,
-    setterObjections,
-    leadsGenerated,
-    closerLeads,
-    projectsInProgress,
-    projectsClosed,
-    projectsCancelled,
-    closerObjectionsCount,
-    appointments,
-  ] = await Promise.all([
-    prisma.visit.count({ where: whereClause }),
-    prisma.visit.count({ where: { ...whereClause, stage: "IN_PROGRESS" } }),
-    prisma.visitObjection.count({ where: { visit: whereClause } }),
-    prisma.visit.count({ where: { ...whereClause, stage: "PROPOSAL_ACCEPTED" } }),
-    prisma.visit.count({
-      where:
-        role === "CLOSER"
-          ? { closerId: userId, stage: "PROPOSAL_ACCEPTED" }
-          : { ...whereClause, stage: "PROPOSAL_ACCEPTED" },
-    }),
-    prisma.visit.count({ where: { ...whereClause, stage: "PROJECT" } }),
-    prisma.visit.count({ where: { ...whereClause, stage: "CLOSED" } }),
-    prisma.visit.count({ where: { ...whereClause, stage: "CANCELLED" } }),
-    prisma.visitCloserObjection.count({ where: { visit: whereClause } }),
-    prisma.visit.count({
-      where: {
-        ...whereClause,
-        stage: { in: ["PROPOSAL_ACCEPTED", "PROJECT", "CLOSED"] },
-      },
-    }),
-  ]);
+  // ── FULL ANALYTICS & PERIOD/SELLER FILTERED RESPONSE ────────
+  const effectiveSellerId =
+    role === "ADMIN"
+      ? sellerIdParam && sellerIdParam !== "all"
+        ? parseInt(sellerIdParam, 10)
+        : null
+      : userId;
 
   const now = new Date();
-  const [weeklyGoal, monthlyGoal] = await Promise.all([
-    prisma.businessGoal.findFirst({
-      where: { period: "weekly", startDate: { lte: now }, endDate: { gte: now } },
-    }),
-    prisma.businessGoal.findFirst({
-      where: { period: "monthly", startDate: { lte: now }, endDate: { gte: now } },
-    }),
-  ]);
+  const [visits, parcelHistory, users, projectTypes, weeklyGoal, monthlyGoal] =
+    await Promise.all([
+      prisma.visit.findMany({
+        select: {
+          id: true,
+          parcelId: true,
+          setterId: true,
+          closerId: true,
+          stage: true,
+          scheduledAt: true,
+          completedAt: true,
+          leadGeneratedAt: true,
+          legacyNotes: true,
+          createdAt: true,
+          parcel: {
+            select: {
+              id: true,
+              address: true,
+              ownerName: true,
+            },
+          },
+          setter: {
+            select: { id: true, name: true, role: true },
+          },
+          closer: {
+            select: { id: true, name: true, role: true },
+          },
+          bill: {
+            select: {
+              phone: true,
+              clientName: true,
+              clientEmail: true,
+              imageUrl: true,
+              additionalFileUrl: true,
+            },
+          },
+          projectDetails: true,
+          projects: {
+            select: {
+              projectType: {
+                select: { id: true, name: true },
+              },
+            },
+          },
+          commissions: {
+            select: {
+              userId: true,
+              percentage: true,
+              role: true,
+              user: { select: { id: true, name: true, role: true } },
+            },
+          },
+          objections: {
+            select: {
+              objection: { select: { id: true, name: true, color: true } },
+            },
+          },
+          closerObjections: {
+            select: {
+              closerObjection: { select: { id: true, name: true, color: true } },
+            },
+          },
+        },
+      }),
+      prisma.parcelVisitHistory.findMany({
+        select: {
+          id: true,
+          parcelId: true,
+          setterId: true,
+          visitedAt: true,
+          createdAt: true,
+          status: true,
+        },
+      }),
+      prisma.user.findMany({
+        where: {
+          isActive: true,
+          role: { in: ["CLOSER", "SETTER", "SETTER_JR", "TRAINEE", "ADMIN"] },
+        },
+        select: { id: true, name: true, role: true },
+      }),
+      prisma.projectType.findMany({
+        where: {
+          isActive: true,
+          name: { not: "Campos Comunes" },
+        },
+        select: { id: true, name: true },
+      }),
+      prisma.businessGoal.findFirst({
+        where: { period: "weekly", startDate: { lte: now }, endDate: { gte: now } },
+      }),
+      prisma.businessGoal.findFirst({
+        where: { period: "monthly", startDate: { lte: now }, endDate: { gte: now } },
+      }),
+    ]);
 
-  const topDoorsKnocked: { id: number; name: string; count: number }[] = [];
-  const topProspects: { id: number; name: string; count: number }[] = [];
-  const topProjectsClosed: { id: number; name: string; count: number }[] = [];
-
-  if (role === "ADMIN") {
-    const doorsData = await prisma.visit.groupBy({
-      by: ["setterId"],
-      _count: { setterId: true },
-      orderBy: { _count: { setterId: "desc" } },
-      take: 10,
-    });
-    for (const item of doorsData) {
-      const user = await prisma.user.findUnique({ where: { id: item.setterId }, select: { name: true } });
-      if (user) topDoorsKnocked.push({ id: item.setterId, name: user.name, count: item._count.setterId });
-    }
-
-    const prospectsData = await prisma.visit.groupBy({
-      by: ["setterId"],
-      _count: { setterId: true },
-      where: { stage: "PROPOSAL_ACCEPTED" },
-      orderBy: { _count: { setterId: "desc" } },
-      take: 10,
-    });
-    for (const item of prospectsData) {
-      const user = await prisma.user.findUnique({ where: { id: item.setterId }, select: { name: true } });
-      if (user) topProspects.push({ id: item.setterId, name: user.name, count: item._count.setterId });
-    }
-
-    const projectsData = await prisma.visit.groupBy({
-      by: ["closerId"],
-      _count: { closerId: true },
-      where: { stage: "CLOSED", closerId: { not: null } },
-      orderBy: { _count: { closerId: "desc" } },
-      take: 10,
-    });
-    for (const item of projectsData) {
-      if (item.closerId) {
-        const user = await prisma.user.findUnique({ where: { id: item.closerId }, select: { name: true } });
-        if (user) topProjectsClosed.push({ id: item.closerId, name: user.name, count: item._count.closerId });
-      }
-    }
-  }
-
-  const topSetterObjections = await prisma.visitObjection.groupBy({
-    by: ["objectionId"],
-    _count: { objectionId: true },
-    orderBy: { _count: { objectionId: "desc" } },
-    take: 10,
-  });
-  const setterObjectionsWithNames = [];
-  for (const item of topSetterObjections) {
-    const objection = await prisma.objection.findUnique({
-      where: { id: item.objectionId },
-      select: { name: true, color: true },
-    });
-    if (objection) {
-      setterObjectionsWithNames.push({ id: item.objectionId, name: objection.name, color: objection.color, count: item._count.objectionId });
-    }
-  }
-
-  const topCloserObjections = await prisma.visitCloserObjection.groupBy({
-    by: ["closerObjectionId"],
-    _count: { closerObjectionId: true },
-    orderBy: { _count: { closerObjectionId: "desc" } },
-    take: 10,
-  });
-  const closerObjectionsWithNames = [];
-  for (const item of topCloserObjections) {
-    const objection = await prisma.closerObjection.findUnique({
-      where: { id: item.closerObjectionId },
-      select: { name: true, color: true },
-    });
-    if (objection) {
-      closerObjectionsWithNames.push({ id: item.closerObjectionId, name: objection.name, color: objection.color, count: item._count.closerObjectionId });
-    }
-  }
-
-  const topSetterObjectionsByUser: { id: number; name: string; count: number }[] = [];
-  if (role === "ADMIN") {
-    const setterObjectionsData = await prisma.visitObjection.groupBy({ by: ["visitId"], _count: { visitId: true } });
-    const userObjections: Record<number, number> = {};
-    for (const item of setterObjectionsData) {
-      const visit = await prisma.visit.findUnique({ where: { id: item.visitId }, select: { setterId: true } });
-      if (visit?.setterId) {
-        userObjections[visit.setterId] = (userObjections[visit.setterId] || 0) + item._count.visitId;
-      }
-    }
-    const sortedUsers = Object.entries(userObjections)
-      .sort(([, a], [, b]) => b - a)
-      .slice(0, 10);
-    for (const [uid, count] of sortedUsers) {
-      const user = await prisma.user.findUnique({ where: { id: parseInt(uid) }, select: { name: true } });
-      if (user) topSetterObjectionsByUser.push({ id: parseInt(uid), name: user.name, count });
-    }
-  }
-
-  const topCloserObjectionsByUser: { id: number; name: string; count: number }[] = [];
-  if (role === "ADMIN") {
-    const closerObjectionsData = await prisma.visitCloserObjection.groupBy({ by: ["visitId"], _count: { visitId: true } });
-    const userObjections: Record<number, number> = {};
-    for (const item of closerObjectionsData) {
-      const visit = await prisma.visit.findUnique({ where: { id: item.visitId }, select: { closerId: true } });
-      if (visit?.closerId) {
-        userObjections[visit.closerId] = (userObjections[visit.closerId] || 0) + item._count.visitId;
-      }
-    }
-    const sortedUsers = Object.entries(userObjections)
-      .sort(([, a], [, b]) => b - a)
-      .slice(0, 10);
-    for (const [uid, count] of sortedUsers) {
-      const user = await prisma.user.findUnique({ where: { id: parseInt(uid) }, select: { name: true } });
-      if (user) topCloserObjectionsByUser.push({ id: parseInt(uid), name: user.name, count });
-    }
-  }
-
-  const conversionDoorToProspect = doorsKnocked > 0 ? (leadsGenerated / doorsKnocked) * 100 : 0;
-  const conversionProspectToClosed = leadsGenerated > 0 ? (projectsClosed / leadsGenerated) * 100 : 0;
-
-  const topConversionBySetter: { id: number; name: string; doors: number; prospects: number; rate: number }[] = [];
-  if (role === "ADMIN") {
-    const setters = await prisma.user.findMany({ where: { role: "SETTER" }, select: { id: true, name: true } });
-    for (const setter of setters) {
-      const doors = await prisma.visit.count({ where: { setterId: setter.id } });
-      const prospects = await prisma.visit.count({ where: { setterId: setter.id, stage: "PROPOSAL_ACCEPTED" } });
-      topConversionBySetter.push({ id: setter.id, name: setter.name, doors, prospects, rate: doors > 0 ? (prospects / doors) * 100 : 0 });
-    }
-    topConversionBySetter.sort((a, b) => b.rate - a.rate);
-  }
-
-  const topConversionByCloser: { id: number; name: string; prospects: number; closed: number; rate: number }[] = [];
-  if (role === "ADMIN") {
-    const closers = await prisma.user.findMany({ where: { role: "CLOSER" }, select: { id: true, name: true } });
-    for (const closer of closers) {
-      const prospects = await prisma.visit.count({
-        where: { closerId: closer.id, stage: { in: ["PROPOSAL_ACCEPTED", "PROJECT"] } },
-      });
-      const closed = await prisma.visit.count({ where: { closerId: closer.id, stage: "CLOSED" } });
-      topConversionByCloser.push({ id: closer.id, name: closer.name, prospects, closed, rate: prospects > 0 ? (closed / prospects) * 100 : 0 });
-    }
-    topConversionByCloser.sort((a, b) => b.rate - a.rate);
-  }
-
-  const projectTypes = await prisma.projectType.findMany({
-    include: { visits: { select: { visitId: true } } },
-  });
-  const projectMetrics = projectTypes
-    .map((pt) => ({ id: pt.id, name: pt.name, count: pt.visits.length }))
-    .sort((a, b) => b.count - a.count);
-
-  return NextResponse.json({
-    doorsKnocked,
-    parcels,
-    setterObjections,
-    leadsGenerated,
-    closerLeads,
-    projectsInProgress,
-    projectsClosed,
-    projectsCancelled,
-    closerObjectionsCount,
-    appointments,
+  const payload = buildAdminAnalyticsPayload({
+    visits,
+    parcelHistory,
+    users,
+    projectTypes,
     weeklyGoal,
     monthlyGoal,
-    topDoorsKnocked,
-    topProspects,
-    topProjectsClosed,
-    topSetterObjections: setterObjectionsWithNames,
-    topCloserObjections: closerObjectionsWithNames,
-    topSetterObjectionsByUser,
-    topCloserObjectionsByUser,
-    projectMetrics,
-    conversionDoorToProspect,
-    conversionProspectToClosed,
-    topConversionBySetter,
-    topConversionByCloser,
+    options: {
+      period,
+      startDate,
+      endDate,
+      sellerId: effectiveSellerId,
+    },
+  });
+
+  return NextResponse.json(payload, {
+    headers: {
+      "Cache-Control": "no-store, no-cache, must-revalidate",
+    },
   });
 }

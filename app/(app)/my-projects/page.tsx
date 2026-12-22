@@ -8,6 +8,7 @@ import { MessageSquare, CheckCircle, MapPin, XCircle, User, DoorOpen, Filter, Ch
 import { Button } from '@/components/ui/Button';
 import { ViewProjectModal } from '@/components/calendar/ViewProjectModal';
 import { ContractModal } from '@/components/quote/ContractModal';
+import { matchesSearchTokens } from '@/lib/project-finance';
 
 interface ProjectDetails {
   [key: string]: string | number | boolean | null | undefined;
@@ -72,6 +73,7 @@ export default function MyProjectsPage() {
   const [dateTo, setDateTo] = useState<string>('');
   const [ownerNameFilter, setOwnerNameFilter] = useState<string>('');
   const [addressFilter, setAddressFilter] = useState<string>('');
+  const [keywordFilter, setKeywordFilter] = useState<string>('');
   const [projectTypes, setProjectTypes] = useState<{ id: number; name: string }[]>([]);
 
   useEffect(() => {
@@ -142,12 +144,29 @@ export default function MyProjectsPage() {
 
     const matchesOwnerName = !ownerNameFilter ||
       (visit.parcel.ownerName || '').toLowerCase().includes(ownerNameFilter.toLowerCase()) ||
-      (visit.bill?.clientName || '').toLowerCase().includes(ownerNameFilter.toLowerCase());
+      (visit.bill?.clientName || '').toLowerCase().includes(ownerNameFilter.toLowerCase()) ||
+      ((visit.projectDetails?.clientName as string) || '').toLowerCase().includes(ownerNameFilter.toLowerCase());
 
     const matchesAddress = !addressFilter ||
       visit.parcel.address.toLowerCase().includes(addressFilter.toLowerCase());
 
-    return matchesProjectType && matchesDateFrom && matchesDateTo && matchesOwnerName && matchesAddress;
+    const matchesKeyword = matchesSearchTokens(
+      [
+        visit.parcel.address,
+        visit.parcel.ownerName,
+        visit.bill?.clientName,
+        visit.projectDetails?.clientName as string | undefined,
+        visit.projectDetails?.primaryRep as string | undefined,
+        visit.projectDetails?.secondaryRep as string | undefined,
+        visit.projectDetails?.tertiaryRep as string | undefined,
+        visit.setter?.name,
+        visit.closer?.name,
+        ...visit.projects.map((p) => p.projectType.name),
+      ],
+      keywordFilter,
+    );
+
+    return matchesProjectType && matchesDateFrom && matchesDateTo && matchesOwnerName && matchesAddress && matchesKeyword;
   });
 
   if (loading) {
@@ -264,6 +283,16 @@ export default function MyProjectsPage() {
             onChange={(e) => setAddressFilter(e.target.value)}
             placeholder="Buscar..."
             className="h-10 px-3 rounded-lg bg-surface-container-low border border-outline-variant focus:border-primary outline-none text-on-surface text-sm w-44"
+          />
+        </div>
+        <div>
+          <label className="text-xs text-gray-600 dark:text-gray-400 mb-1 block">Búsqueda rápida</label>
+          <input
+            type="text"
+            value={keywordFilter}
+            onChange={(e) => setKeywordFilter(e.target.value)}
+            placeholder="Proyecto (ej. Fence), vendedor..."
+            className="h-10 px-3 rounded-lg bg-surface-container-low border border-outline-variant focus:border-primary outline-none text-on-surface text-sm w-52"
           />
         </div>
       </div>

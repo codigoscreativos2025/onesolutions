@@ -17,6 +17,7 @@ export async function GET() {
           select: {
             id: true,
             address: true,
+            ownerName: true,
             partnerId: true,
             partner: {
               select: { id: true, name: true },
@@ -38,6 +39,22 @@ export async function GET() {
         projects: {
           include: {
             projectType: {
+              select: {
+                id: true,
+                name: true,
+              },
+            },
+            partner: {
+              select: {
+                id: true,
+                name: true,
+              },
+            },
+          },
+        },
+        commissions: {
+          include: {
+            user: {
               select: {
                 id: true,
                 name: true,
@@ -65,6 +82,9 @@ export async function GET() {
             imageUrl: true,
             additionalFileUrl: true,
             additionalFileName: true,
+            clientName: true,
+            phone: true,
+            clientEmail: true,
           },
         },
         chatRooms: {

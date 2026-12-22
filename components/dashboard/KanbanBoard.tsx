@@ -25,8 +25,10 @@ import {
   Clock,
   Undo2,
   CheckCircle,
+  Search,
 } from "lucide-react";
 import { useLocale } from "@/lib/locale-context";
+import { matchesSearchTokens, normalizeText } from "@/lib/project-finance";
 
 const COLS_DEF = [
   {
@@ -77,6 +79,8 @@ interface KanbanVisit {
   setter: { id: number; name: string };
   closer: { id: number; name: string } | null;
   projects: { projectType: { id: number; name: string } }[];
+  commissions?: { userId: number; percentage: number; role: string; user?: { id: number; name: string } }[];
+  bill?: { clientName?: string | null } | null;
   projectDetails?: Record<string, unknown> | null;
   progress?: number;
 }
@@ -137,6 +141,7 @@ export function KanbanBoard({
     client: "",
   });
   const [projectTypeFilter, setProjectTypeFilter] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
   const [addressFilter, setAddressFilter] = useState("");
   const [clientFilter, setClientFilter] = useState("");
   const [activeColumn, setActiveColumn] = useState<string | null>(null);
@@ -336,35 +341,74 @@ export function KanbanBoard({
 
   const filterVisits = (visits: KanbanVisit[]) => {
     return visits.filter((v) => {
-      const pt =
-        v.projects?.map((p) => p.projectType.name.toLowerCase()).join(" ") ||
-        "";
-      const addr = v.parcel.address?.toLowerCase() || "";
-      const client = (v.parcel.ownerName || "").toLowerCase();
+      const projectNames = v.projects?.map((p) => p.projectType.name) || [];
+      const addr = v.parcel.address || "";
+      const clientNames = [
+        v.parcel.ownerName,
+        v.bill?.clientName,
+        v.projectDetails?.clientName as string | undefined,
+      ];
+      const matchesGeneral = matchesSearchTokens(
+        [
+          addr,
+          ...clientNames,
+          ...projectNames,
+          v.setter?.name,
+          v.closer?.name,
+          v.projectDetails?.primaryRep as string | undefined,
+          v.projectDetails?.secondaryRep as string | undefined,
+          v.projectDetails?.tertiaryRep as string | undefined,
+          ...(v.commissions?.map((c) => c.user?.name) || []),
+        ],
+        searchQuery,
+      );
+      if (!matchesGeneral) return false;
+
       const matchesType =
-        !projectTypeFilter || pt.includes(projectTypeFilter.toLowerCase());
+        !projectTypeFilter ||
+        projectNames.some(
+          (name) => normalizeText(name) === normalizeText(projectTypeFilter),
+        );
       const matchesAddr =
-        !addressFilter || addr.includes(addressFilter.toLowerCase());
+        !addressFilter ||
+        normalizeText(addr).includes(normalizeText(addressFilter));
       const matchesClient =
-        !clientFilter || client.includes(clientFilter.toLowerCase());
+        !clientFilter ||
+        clientNames.some((cn) =>
+          normalizeText(cn).includes(normalizeText(clientFilter)),
+        );
       if (!matchesType || !matchesAddr || !matchesClient) return false;
 
       if (userTypeFilter) {
-        if (userTypeFilter === "SETTER" && v.setter?.id) {
-          const setterUser = allUsers.find((u) => u.id === v.setter.id);
+        if (userTypeFilter === "SETTER") {
+          const setterUser = allUsers.find((u) => u.id === v.setter?.id);
           if (!setterUser || setterUser.role !== "SETTER") return false;
-        } else if (userTypeFilter === "SETTER_JR" && v.setter?.id) {
-          const setterUser = allUsers.find((u) => u.id === v.setter.id);
+        } else if (userTypeFilter === "SETTER_JR") {
+          const setterUser = allUsers.find((u) => u.id === v.setter?.id);
           if (!setterUser || setterUser.role !== "SETTER_JR") return false;
-        } else if (userTypeFilter === "CLOSER" && v.closer?.id) {
-          const closerUser = allUsers.find((u) => u.id === v.closer!.id);
+        } else if (userTypeFilter === "CLOSER") {
+          const closerUser = v.closer?.id
+            ? allUsers.find((u) => u.id === v.closer!.id)
+            : null;
           if (!closerUser || closerUser.role !== "CLOSER") return false;
         }
       }
 
       if (specificUserFilter) {
         const uid = parseInt(specificUserFilter);
-        if (v.setter?.id !== uid && v.closer?.id !== uid) return false;
+        const selectedUser = allUsers.find((u) => u.id === uid);
+        const selectedNorm = normalizeText(selectedUser?.name);
+        const isParticipant =
+          v.setter?.id === uid ||
+          v.closer?.id === uid ||
+          Boolean(v.commissions?.some((c) => c.userId === uid)) ||
+          (selectedNorm !== "" &&
+            [
+              v.projectDetails?.primaryRep,
+              v.projectDetails?.secondaryRep,
+              v.projectDetails?.tertiaryRep,
+            ].some((r) => typeof r === "string" && normalizeText(r) === selectedNorm));
+        if (!isParticipant) return false;
       }
 
       if (postCloseFilter) {
@@ -386,6 +430,7 @@ export function KanbanBoard({
 
   const clearFilters = () => {
     setActiveColumn(null);
+    setSearchQuery("");
     setProjectTypeFilter("");
     setAddressFilter("");
     setClientFilter("");
@@ -501,6 +546,7 @@ export function KanbanBoard({
   }
 
   const hasActiveFilters =
+    searchQuery ||
     projectTypeFilter ||
     addressFilter ||
     clientFilter ||
@@ -548,6 +594,16 @@ export function KanbanBoard({
               </button>
             );
           })}
+        </div>
+        <div className="mt-3 relative">
+          <Search className="w-4 h-4 text-on-surface-variant absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="text"
+            placeholder="Buscar proyecto (ej. Fence, Solar), dirección, cliente o vendedor..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            className="w-full h-9 pl-9 pr-3 rounded-xl bg-surface-container-low border border-outline-variant text-sm text-on-surface"
+          />
         </div>
         <div className="flex flex-wrap gap-3 mt-3">
           <select

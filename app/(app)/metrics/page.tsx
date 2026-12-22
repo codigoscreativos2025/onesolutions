@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { useSession } from "next-auth/react";
-import { DoorOpen, UserPlus, CheckCircle, DollarSign, Bell, BarChart3, TrendingUp, Package } from "lucide-react";
+import Link from "next/link";
+import { DoorOpen, UserPlus, CheckCircle, DollarSign, Bell, BarChart3, TrendingUp, Package, ArrowUpRight } from "lucide-react";
 import { useLocale } from "@/lib/locale-context";
 
 const roleLabels: Record<string, string> = {
@@ -33,6 +34,9 @@ interface AdminMetrics {
   projectsClosedMonth: number;
   projectsClosedTotal: number;
   totalBilling: number;
+  totalBillingWeek?: number;
+  totalBillingMonth?: number;
+  totalBillingYear?: number;
   topClosers: TopUser[];
   topSetters: TopUser[];
 }
@@ -119,12 +123,25 @@ export default function MetricsPage() {
   return (
     <div className="space-y-6 pt-4 pb-28">
       <div>
-        <span className="inline-block px-3 py-1 bg-primary/10 text-primary rounded-full text-xs font-bold uppercase tracking-wider mb-2">
-          {roleLabels[role] || role}
-        </span>
-        <h1 className="font-headline text-2xl font-bold text-on-surface">
-          Dashboard
-        </h1>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <span className="inline-block px-3 py-1 bg-primary/10 text-primary rounded-full text-xs font-bold uppercase tracking-wider mb-2">
+              {roleLabels[role] || role}
+            </span>
+            <h1 className="font-headline text-2xl font-bold text-on-surface">
+              Dashboard
+            </h1>
+          </div>
+          {isAdmin && (
+            <Link
+              href="/admin/metrics"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-primary text-on-primary text-xs font-semibold hover:opacity-95 transition-opacity"
+            >
+              Analítica Completa ($ · Productos · Vendedores)
+              <ArrowUpRight className="w-4 h-4" />
+            </Link>
+          )}
+        </div>
       </div>
 
       <NotificationsSection t={t} />
@@ -188,9 +205,17 @@ function AdminView({ data, t }: { data: AdminMetrics, t: any }) {
           <div className="text-2xl font-bold text-yellow-400 mt-1">
             {formatCurrency(data.totalBilling)}
           </div>
-          <span className="text-xs text-on-surface-variant mt-2">
-            {t.metrics.totalProjectsClosed}
-          </span>
+          <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-on-surface-variant mt-2">
+            {data.totalBillingWeek !== undefined && (
+              <span>Sem: <strong className="text-on-surface">{formatCurrency(data.totalBillingWeek)}</strong></span>
+            )}
+            {data.totalBillingMonth !== undefined && (
+              <span>Mes: <strong className="text-on-surface">{formatCurrency(data.totalBillingMonth)}</strong></span>
+            )}
+            {data.totalBillingYear !== undefined && (
+              <span>Año: <strong className="text-on-surface">{formatCurrency(data.totalBillingYear)}</strong></span>
+            )}
+          </div>
         </div>
       </div>
 

@@ -6,6 +6,7 @@ import { MapPin, Calendar, AlertCircle, Clock, XCircle, Filter, FileText } from 
 import { ContractModal } from '@/components/quote/ContractModal';
 import Link from 'next/link';
 import { useSession } from 'next-auth/react';
+import { matchesSearchTokens } from '@/lib/project-finance';
 
 interface VisitProject {
   projectType: { id: number; name: string };
@@ -65,6 +66,7 @@ export default function LeadsPage() {
   const [dateTo, setDateTo] = useState<string>('');
   const [ownerNameFilter, setOwnerNameFilter] = useState<string>('');
   const [addressFilter, setAddressFilter] = useState<string>('');
+  const [keywordFilter, setKeywordFilter] = useState<string>('');
   const [projectTypes, setProjectTypes] = useState<{ id: number; name: string }[]>([]);
 
   useEffect(() => {
@@ -145,13 +147,27 @@ export default function LeadsPage() {
     const matchesDateFrom = !dateFrom || (parcelDate && parcelDate >= new Date(dateFrom));
     const matchesDateTo = !dateTo || (parcelDate && parcelDate <= new Date(dateTo + 'T23:59:59.999Z'));
 
+    const latestVisit = parcel.visits?.[0];
     const matchesOwnerName = !ownerNameFilter ||
-      (parcel.ownerName || '').toLowerCase().includes(ownerNameFilter.toLowerCase());
+      (parcel.ownerName || '').toLowerCase().includes(ownerNameFilter.toLowerCase()) ||
+      (latestVisit?.bill?.clientName || '').toLowerCase().includes(ownerNameFilter.toLowerCase());
 
     const matchesAddress = !addressFilter ||
       parcel.address.toLowerCase().includes(addressFilter.toLowerCase());
 
-    return matchesProjectType && matchesDateFrom && matchesDateTo && matchesOwnerName && matchesAddress;
+    const matchesKeyword = matchesSearchTokens(
+      [
+        parcel.address,
+        parcel.ownerName,
+        latestVisit?.bill?.clientName,
+        latestVisit?.setter?.name,
+        latestVisit?.closer?.name,
+        ...(latestVisit?.projects?.map((p) => p.projectType.name) || []),
+      ],
+      keywordFilter,
+    );
+
+    return matchesProjectType && matchesDateFrom && matchesDateTo && matchesOwnerName && matchesAddress && matchesKeyword;
   });
 
   const getFilterCount = (f: string) => {
@@ -265,6 +281,16 @@ export default function LeadsPage() {
             onChange={(e) => setAddressFilter(e.target.value)}
             placeholder={t.leads?.search || "Buscar..."}
             className="h-10 px-3 rounded-lg bg-surface-container-low border border-outline-variant focus:border-primary outline-none text-on-surface text-sm w-44"
+          />
+        </div>
+        <div>
+          <label className="text-xs text-gray-600 dark:text-gray-400 mb-1 block">Búsqueda rápida</label>
+          <input
+            type="text"
+            value={keywordFilter}
+            onChange={(e) => setKeywordFilter(e.target.value)}
+            placeholder="Proyecto (ej. Fence), vendedor..."
+            className="h-10 px-3 rounded-lg bg-surface-container-low border border-outline-variant focus:border-primary outline-none text-on-surface text-sm w-52"
           />
         </div>
       </div>

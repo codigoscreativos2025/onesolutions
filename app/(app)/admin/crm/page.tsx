@@ -11,6 +11,7 @@ import { ViewProjectModal } from '@/components/calendar/ViewProjectModal';
 import { CreateLeadModal } from '@/components/leads/CreateLeadModal';
 import { ContractModal } from '@/components/quote/ContractModal';
 import { toast } from 'sonner';
+import { computeVisitFinancials, matchesSearchTokens, normalizeText } from '@/lib/project-finance';
 
 interface ProjectDetails {
   [key: string]: string | number | boolean | null | undefined;
@@ -29,12 +30,14 @@ interface Visit {
   stage: string;
   outcome: string | null;
   createdAt: string;
+  updatedAt?: string | null;
   completedAt: string | null;
   scheduledAt: string | null;
   notes: string | null;
   parcel: {
     id: string;
     address: string;
+    ownerName?: string | null;
     partnerId?: number | null;
     partner?: { id: number; name: string } | null;
   };
@@ -51,6 +54,14 @@ interface Visit {
       id: number;
       name: string;
     };
+    partner?: { id: number; name: string } | null;
+  }[];
+  commissions?: {
+    id: number;
+    userId: number;
+    percentage: number;
+    role: string;
+    user: { id: number; name: string };
   }[];
   projectDetails: ProjectDetails | null;
   objections: Objection[];
@@ -73,6 +84,7 @@ export default function AdminCRMPage() {
   const [searchTerm, setSearchTerm] = useState('');
   const [filterStage, setFilterStage] = useState<string>('all');
   const [filterSetter, setFilterSetter] = useState<string>('all');
+  const [filterCloser, setFilterCloser] = useState<string>('all');
   const [filterProjectType, setFilterProjectType] = useState<string>('all');
   const [filterDateFrom, setFilterDateFrom] = useState<string>('');
   const [filterDateTo, setFilterDateTo] = useState<string>('');
@@ -95,6 +107,9 @@ export default function AdminCRMPage() {
     const filterParam = searchParams.get('filter');
     const setterIdParam = searchParams.get('setterId');
     const closerIdParam = searchParams.get('closerId');
+    const projectTypeIdParam = searchParams.get('projectTypeId');
+    const startDateParam = searchParams.get('startDate');
+    const endDateParam = searchParams.get('endDate');
 
     if (filterParam === 'doors') setFilterStage('IN_PROGRESS');
     if (filterParam === 'leads') setFilterStage('PROPOSAL_ACCEPTED');
@@ -104,7 +119,10 @@ export default function AdminCRMPage() {
     if (filterParam === 'objections') setFilterStage('all');
     if (filterParam === 'objections') setFilterObjectionType('setter');
     if (setterIdParam) setFilterSetter(setterIdParam);
-    if (closerIdParam) setFilterSetter(closerIdParam);
+    if (closerIdParam) setFilterCloser(closerIdParam);
+    if (projectTypeIdParam) setFilterProjectType(projectTypeIdParam);
+    if (startDateParam) setFilterDateFrom(startDateParam);
+    if (endDateParam) setFilterDateTo(endDateParam);
 
     fetchVisits();
     fetchPartners();
@@ -224,11 +242,28 @@ export default function AdminCRMPage() {
     CANCELLED: 'Cancelado',
   };
 
-  // Colecciones para filtros
-  const setters = Array.from(new Set(visits.map((v) => v.setter.id))).map((id) => {
-    const visit = visits.find((v) => v.setter.id === id);
-    return { id, name: visit?.setter.name || 'Unknown' };
-  });
+  // Colecciones para filtros (deduplicadas por ID)
+  const setters = Array.from(
+    new Map(visits.map((v) => [v.setter.id, { id: v.setter.id, name: v.setter.name || 'Unknown' }])).values()
+  ).sort((a, b) => a.name.localeCompare(b.name));
+
+  const closersMap = new Map<number, { id: number; name: string }>();
+  for (const v of visits) {
+    if (v.closer) closersMap.set(v.closer.id, { id: v.closer.id, name: v.closer.name });
+    for (const c of v.commissions || []) {
+      if (c.user) closersMap.set(c.user.id, { id: c.user.id, name: c.user.name });
+    }
+  }
+  const closers = Array.from(closersMap.values()).sort((a, b) => a.name.localeCompare(b.name));
+
+  const projectTypeOptions = Array.from(
+    new Map(
+      visits
+        .flatMap((v) => v.projects.map((p) => p.projectType))
+        .filter((pt): pt is { id: number; name: string } => Boolean(pt?.id && pt?.name))
+        .map((pt) => [pt.id, pt])
+    ).values()
+  ).sort((a, b) => a.name.localeCompare(b.name));
 
   const setterObjectionTypes = Array.from(
     new Set(visits.flatMap(v => v.objections.map(o => o.objection.id)))
@@ -244,20 +279,53 @@ export default function AdminCRMPage() {
     return { id, name: objection?.closerObjection.name || 'Unknown' };
   });
 
+  const selectedCloserNameNorm = filterCloser !== 'all'
+    ? normalizeText(closersMap.get(parseInt(filterCloser, 10))?.name)
+    : '';
+
   const filteredVisits = visits.filter((visit) => {
-    const matchesSearch = visit.parcel.address.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                         visit.setter.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                         (visit.closer?.name.toLowerCase().includes(searchTerm.toLowerCase()) || '');
+    const matchesSearch = matchesSearchTokens(
+      [
+        visit.parcel.address,
+        visit.parcel.ownerName,
+        visit.setter.name,
+        visit.closer?.name,
+        visit.bill?.clientName,
+        visit.bill?.phone,
+        visit.bill?.clientEmail,
+        visit.projectDetails?.clientName as string | undefined,
+        visit.projectDetails?.clientEmail as string | undefined,
+        visit.projectDetails?.primaryRep as string | undefined,
+        visit.projectDetails?.secondaryRep as string | undefined,
+        visit.projectDetails?.tertiaryRep as string | undefined,
+        visit.projectDetails?.otroDescripcion as string | undefined,
+        ...(visit.commissions?.map((c) => c.user?.name) || []),
+        ...visit.projects.map((p) => p.projectType?.name),
+      ],
+      searchTerm
+    );
 
     const matchesStage = filterStage === 'all' || visit.stage === filterStage;
     const matchesSetter = filterSetter === 'all' || visit.setter.id.toString() === filterSetter;
 
+    const matchesCloser = filterCloser === 'all' ||
+      visit.closer?.id.toString() === filterCloser ||
+      Boolean(visit.commissions?.some((c) => c.userId.toString() === filterCloser)) ||
+      (selectedCloserNameNorm !== '' && [
+        visit.projectDetails?.primaryRep,
+        visit.projectDetails?.secondaryRep,
+        visit.projectDetails?.tertiaryRep,
+      ].some((r) => typeof r === 'string' && normalizeText(r) === selectedCloserNameNorm));
+
     const matchesProjectType = filterProjectType === 'all' ||
       visit.projects.some(p => p.projectType?.id?.toString() === filterProjectType);
 
-    const visitDate = new Date(visit.createdAt);
-    const matchesDateFrom = !filterDateFrom || visitDate >= new Date(filterDateFrom);
-    const matchesDateTo = !filterDateTo || visitDate <= new Date(filterDateTo + 'T23:59:59.999Z');
+    const refDateStr = visit.stage === 'CLOSED'
+      ? ((visit.projectDetails?.closingDate as string) || visit.completedAt || visit.createdAt)
+      : visit.createdAt;
+    const refDayKey = refDateStr ? new Date(refDateStr).toISOString().slice(0, 10) : '';
+    const matchesDateFrom = !filterDateFrom || (refDayKey !== '' && refDayKey >= filterDateFrom);
+    const matchesDateTo = !filterDateTo || (refDayKey !== '' && refDayKey <= filterDateTo);
 
     // Filtro de objeciones
     let matchesObjection = true;
@@ -271,25 +339,31 @@ export default function AdminCRMPage() {
       matchesObjection = visit.closerObjections.length > 0;
     }
 
-    return matchesSearch && matchesStage && matchesSetter && matchesProjectType && matchesDateFrom && matchesDateTo && matchesObjection;
+    return matchesSearch && matchesStage && matchesSetter && matchesCloser && matchesProjectType && matchesDateFrom && matchesDateTo && matchesObjection;
   });
+
+  const totalFilteredSales = filteredVisits.reduce((sum, v) => {
+    const fin = computeVisitFinancials(v);
+    return sum + fin.totalSale;
+  }, 0);
 
   const handleExport = () => {
     const csv = [
-      ['ID', 'Dirección', 'Trainee', 'Closer', 'Estado', 'Fecha Creación', 'Última Actividad', 'Días Restantes', 'Proyectos', 'Objeciones Trainee', 'Objeciones Closer', 'Cliente', 'Fecha Cierre', 'Método Pago'].join(','),
+      ['ID', 'Dirección', 'Trainee', 'Closer', 'Estado', 'Fecha Creación', 'Última Actividad', 'Días Restantes', 'Proyectos', 'Total Venta ($)', 'Objeciones Trainee', 'Objeciones Closer', 'Cliente', 'Fecha Cierre', 'Método Pago'].join(','),
       ...filteredVisits.map((v) => [
         v.id,
-        v.parcel.address,
-        v.setter.name,
-        v.closer?.name || 'N/A',
+        `"${(v.parcel.address || '').replace(/"/g, '""')}"`,
+        `"${(v.setter.name || '').replace(/"/g, '""')}"`,
+        `"${(v.closer?.name || 'N/A').replace(/"/g, '""')}"`,
         v.stage,
         new Date(v.createdAt).toLocaleString(),
         v.lastActivityAt ? new Date(v.lastActivityAt).toLocaleString() : 'N/A',
         v.daysRemaining?.toString() || 'N/A',
-        v.projects.map((p) => p.projectType?.name || '').join('; '),
-        v.objections.map(o => o.objection.name).join('; '),
-        v.closerObjections.map(o => o.closerObjection.name).join('; '),
-        (v.projectDetails?.clientName as string) || v.bill?.clientName || '',
+        `"${v.projects.map((p) => p.projectType?.name || '').join('; ')}"`,
+        computeVisitFinancials(v).totalSale.toFixed(2),
+        `"${v.objections.map(o => o.objection.name).join('; ')}"`,
+        `"${v.closerObjections.map(o => o.closerObjection.name).join('; ')}"`,
+        `"${((v.projectDetails?.clientName as string) || v.bill?.clientName || '').replace(/"/g, '""')}"`,
         v.projectDetails?.closingDate ? new Date(v.projectDetails.closingDate as string).toLocaleDateString() : '',
         (v.projectDetails?.paymentMethod as string) || '',
       ].join(',')),
@@ -353,7 +427,7 @@ export default function AdminCRMPage() {
               <Input
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="Buscar por dirección, trainee o closer..."
+                placeholder="Buscar dirección, cliente, proyecto (ej. Fence), trainee o closer..."
                 className="pl-10"
               />
             </div>
@@ -390,6 +464,20 @@ export default function AdminCRMPage() {
           </div>
 
           <div>
+            <label className="text-sm font-medium text-gray-700 dark:text-gray-300 mb-1 block">Closer / Vendedor</label>
+            <select
+              value={filterCloser}
+              onChange={(e) => setFilterCloser(e.target.value)}
+              className="w-full h-12 px-4 rounded-xl bg-surface-container-low border border-outline-variant focus:border-primary outline-none text-on-surface"
+            >
+              <option value="all">Todos</option>
+              {closers.map((closer) => (
+                <option key={closer.id} value={closer.id}>{closer.name}</option>
+              ))}
+            </select>
+          </div>
+
+          <div>
             <label className="text-sm font-medium text-gray-700 dark:text-gray-300 mb-1 block">Tipo de Proyecto</label>
             <select
               value={filterProjectType}
@@ -397,7 +485,7 @@ export default function AdminCRMPage() {
               className="w-full h-12 px-4 rounded-xl bg-surface-container-low border border-outline-variant focus:border-primary outline-none text-on-surface"
             >
               <option value="all">Todos</option>
-              {Array.from(new Set(visits.flatMap(v => v.projects.map(p => p.projectType)))).map((pt) => (
+              {projectTypeOptions.map((pt) => (
                 <option key={pt.id} value={pt.id}>{pt.name}</option>
               ))}
             </select>
@@ -450,10 +538,15 @@ export default function AdminCRMPage() {
           </div>
         </div>
 
-        <div className="flex justify-between items-center pt-4 border-t border-gray-200 dark:border-gray-700">
-          <p className="text-sm text-gray-600 dark:text-gray-400">
-            Mostrando {filteredVisits.length} de {visits.length} visitas
-          </p>
+        <div className="flex flex-wrap justify-between items-center gap-3 pt-4 border-t border-gray-200 dark:border-gray-700">
+          <div className="flex flex-wrap items-center gap-4 text-sm text-gray-600 dark:text-gray-400">
+            <span>
+              Mostrando <strong className="text-on-surface">{filteredVisits.length}</strong> de {visits.length} visitas
+            </span>
+            <span className="px-3 py-1 rounded-full bg-primary/10 text-primary font-semibold">
+              Total filtrado: {new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(totalFilteredSales)}
+            </span>
+          </div>
           <Button onClick={handleExport} variant="outline">
             <Download className="w-5 h-5 mr-2" /> Exportar CSV
           </Button>
@@ -474,6 +567,7 @@ export default function AdminCRMPage() {
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">Última Actividad</th>
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">Tiempo Restante</th>
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">Proyectos / Objeciones</th>
+                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">Total Venta</th>
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">Cliente</th>
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">Fecha Cierre</th>
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">Método Pago</th>
@@ -567,7 +661,7 @@ export default function AdminCRMPage() {
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap">
                     <div className="flex flex-wrap gap-1">
-                      {visit.projects.slice(0, 2).map((p, idx) => (
+                      {visit.projects.map((p, idx) => (
                         <span key={idx} className="px-2 py-1 bg-primary/10 text-primary rounded-full text-xs">{p.projectType?.name || 'N/A'}</span>
                       ))}
                       {visit.objections.length > 0 && (
@@ -577,6 +671,14 @@ export default function AdminCRMPage() {
                         <span className="px-2 py-1 bg-gray-100 text-gray-700 rounded-full text-xs">{visit.closerObjections.length} obj. closer</span>
                       )}
                     </div>
+                  </td>
+                  <td className="px-6 py-4 whitespace-nowrap text-sm font-semibold text-on-surface">
+                    {(() => {
+                      const total = computeVisitFinancials(visit).totalSale;
+                      return total > 0
+                        ? new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(total)
+                        : '—';
+                    })()}
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-gray-100">
                     {(visit.stage === 'PROJECT' || visit.stage === 'CLOSED' || visit.stage === 'CANCELLED')
